@@ -155,7 +155,7 @@ static const char *fragmentShader =
     "void main() {\n"
     "    vec2 world = position.xz + eye;\n"
     "    vec4 fine = texture(noise, world / 4.0), mid = texture(noise, world / 32.0), wide = texture(noise, world / 256.0);\n"
-    "    vec4 waveA = texture(noise, world / 32.0 + time * vec2(0.010, 0.014)), waveB = texture(noise, world / 8.0 - time * vec2(0.030, 0.017));\n"
+    "    vec4 waveA = texture(noise, world / 32.0 - time * vec2(0.014, 0.010)), waveB = texture(noise, world / 8.0 - time * vec2(0.030, 0.017));\n"
     "    vec3 normal = normalize(vec3(normalXZ.x, sqrt(max(1.0 - dot(normalXZ, normalXZ), 0.0)), normalXZ.y));\n"
     "    float sun = sunShare(position, normal);\n"
     "    if (land < 0.0) {\n"

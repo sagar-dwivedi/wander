@@ -182,7 +182,8 @@ static const char *propVertexShader =
     "    position = place.xyz + shape;\n"
     "    if (vertex.w < 1.5 || (vertex.w > 3.5 && vertex.w < 4.5)) {\n" // wind bends trees, most at the top
     "        float bend = v.y * v.y * place.w * 0.018;\n"
-    "        position.xz += bend * vec2(sin(time * 1.1 + turn) + 0.6, 0.6 * sin(time * 1.7 + turn * 3.0));\n"
+    "        position.xz += bend * (vec2(0.82, 0.57) * (sin(time * 1.1 + turn) + 0.6)\n"
+    "                              + vec2(-0.57, 0.82) * 0.4 * sin(time * 1.7 + turn * 3.0));\n" // and a little across the wind
     "    }\n"
     "    surface = vertex.w;\n"
     "    tint = fract(turn * 7.3);\n" // no two quite the same shade

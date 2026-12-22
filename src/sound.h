@@ -9,7 +9,11 @@
 
 typedef enum { GROUND_GRASS, GROUND_LEAVES, GROUND_SAND, GROUND_ROCK, GROUND_SNOW, GROUND_WATER, GROUND_KINDS } Ground;
 
-typedef struct { float wind, water, birds, leaves, insects; } Ambience; // each 0 to 1
+typedef struct {
+    float wind, water, birds, leaves, insects; // each 0 to 1
+    Vector2 waterFrom; // direction to the water in world x and z; length 0 to 1, 0 if all around
+    float waterSide;   // -1 on the left of the listener to 1 on the right
+} Ambience;
 
 void SoundLoad(void); // carries on silently if there is no audio device
 void SoundUnload(void);

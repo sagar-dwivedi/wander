@@ -15,13 +15,14 @@
 
 enum { WIND, WATER, BIRDS, LEAVES, INSECTS, LEVELS };
 
-static _Atomic float wanted[LEVELS], stepLoudness;
+static _Atomic float wanted[LEVELS], stepLoudness, waterSideWanted;
 static atomic_int stepGround;
 static atomic_uint stepCount;
 
 void SoundSetAmbience(Ambience a) {
     const float level[LEVELS] = {a.wind, a.water, a.birds, a.leaves, a.insects};
     for (int i = 0; i < LEVELS; i++) atomic_store(&wanted[i], level[i]);
+    atomic_store(&waterSideWanted, a.waterSide);
 }
 
 void SoundStep(Ground ground, float loudness) {
@@ -274,6 +275,7 @@ static float Echo(Delay *d, int length, float input) {
 static struct {
     float level[LEVELS]; // follow the wanted levels gently
     Drift gust, flutter, lap, stream;
+    float waterSide;
     float windA[2], windB[2], rumble;
     Filter whistle[2], rustle[2], lapping, rush;
     float nextBubble, nextSong, chirpTime[2];
@@ -284,6 +286,7 @@ void SoundRender(float *stereo, unsigned int frames) {
     const float dt = 1.0f / SOUND_RATE;
     float to[LEVELS];
     for (int i = 0; i < LEVELS; i++) to[i] = atomic_load(&wanted[i]);
+    float sideTo = atomic_load(&waterSideWanted);
     unsigned int heard = atomic_load(&stepCount);
     if (heard != steps.heard) steps.heard = heard, NewStep();
 
@@ -293,6 +296,8 @@ void SoundRender(float *stereo, unsigned int frames) {
             if (mix.level[k] < 1e-5f && to[k] == 0) mix.level[k] = 0;
         }
         float out[2] = {0, 0}, send = 0;
+        mix.waterSide += (sideTo - mix.waterSide) * dt * 8; // quick, so turning your head is heard
+        float nearLeft = 1 - 0.7f * fmaxf(mix.waterSide, 0), nearRight = 1 - 0.7f * fmaxf(-mix.waterSide, 0);
 
         // Wind: a deep body, a faint whistle in strong gusts, and leaves rustling
         float gust = Wander(&mix.gust, 1.5f, 5, 0.7f);
@@ -312,13 +317,15 @@ void SoundRender(float *stereo, unsigned int frames) {
             float flow = Wander(&mix.stream, 0.3f, 1.2f, 3);
             if ((mix.nextBubble -= dt) < 0) {
                 mix.nextBubble = -logf(1 - Random01()) / (30 + 220 * flow * mix.level[WATER]);
+                Bubble *b = &bubbles[nextBubble];
                 NewBubble(500, 4200, 0.06f * mix.level[WATER] * mix.level[WATER]);
+                b->left *= nearLeft, b->right *= nearRight;
             }
             float lap = Wander(&mix.lap, 1.2f, 3.5f, 1.4f);
             float rush = BandPass(&mix.rush, Hiss(), 1100, 1.6f) * 0.026f + LowPass(&mix.rumble, Hiss(), 180) * 0.11f;
             float wave = BandPass(&mix.lapping, Hiss(), 350 + 700 * lap, 1.3f) * 0.05f * lap * lap * lap;
-            out[0] += mix.level[WATER] * 1.4f * (rush + wave);
-            out[1] += mix.level[WATER] * 1.4f * (rush + wave * 0.8f);
+            out[0] += mix.level[WATER] * 1.4f * (rush + wave) * nearLeft;
+            out[1] += mix.level[WATER] * 1.4f * (rush + wave * 0.8f) * nearRight;
         }
         Bubbles(&out[0], &out[1]);
 
@@ -385,10 +392,18 @@ Ground SoundGroundAt(float x, float z) {
 Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight) {
     // Closest water in a few rings around the player
     float water = 0;
+    Vector2 waterFrom = {0};
     static const float rings[] = {3, 10, 22, 40};
-    for (int r = 0; r < 4 && water == 0; r++)
-        for (int a = 0; a < 8; a++)
-            if (TerrainBed(eye.x + rings[r] * cosf(a * PI / 4), eye.z + rings[r] * sinf(a * PI / 4)) < 0) water = 1 - r * 0.25f;
+    for (int r = 0; r < 4 && water == 0; r++) {
+        int wet = 0;
+        for (int a = 0; a < 8; a++) {
+            float x = cosf(a * PI / 4), z = sinf(a * PI / 4);
+            if (TerrainBed(eye.x + rings[r] * x, eye.z + rings[r] * z) >= 0) continue;
+            waterFrom = Vector2Add(waterFrom, (Vector2){x, z});
+            wet++;
+        }
+        if (wet) water = 1 - r * 0.25f, waterFrom = Vector2Scale(waterFrom, 1.0f / wet);
+    }
 
     float above = eye.y - TerrainHeight(eye.x, eye.z);
     float forest = Forest(eye.x, eye.z, 2);
@@ -399,6 +414,7 @@ Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight) {
     return (Ambience){
         .wind = Clamp(wind * (1 - 0.4f * forest), 0, 1),
         .water = water * SmoothStep(30, 5, above),
+        .waterFrom = waterFrom,
         // Birds sleep at night, and are busiest just after sunrise and before sunset
         .birds = Clamp(birds * SmoothStep(-0.1f, 0.05f, sunHeight) * (1.5f - 0.6f * SmoothStep(0.1f, 0.6f, sunHeight)), 0, 1),
         .leaves = forest * near,
@@ -412,6 +428,13 @@ static AudioStream stream;
 static Vector3 lastPosition;
 static float walked, sinceListen = LISTEN_EVERY;
 static bool wasGrounded = true;
+static Ambience around;
+
+// Right-handed axes: facing (x, z), the listener's right is (-z, x)
+static float WaterSide(Vector2 from, Vector3 forward) {
+    float length = hypotf(forward.x, forward.z);
+    return length > 0 ? Clamp((from.y * forward.x - from.x * forward.z) / length, -1, 1) : 0;
+}
 
 static void Callback(void *buffer, unsigned int frames) { SoundRender(buffer, frames); }
 
@@ -437,8 +460,10 @@ void SoundUpdate(const Player *player, float seconds, float sunHeight) {
 
     if ((sinceListen += seconds) >= LISTEN_EVERY) {
         sinceListen = 0;
-        SoundSetAmbience(SoundAmbience(at, player->flying ? speed : 0, sunHeight));
+        around = SoundAmbience(at, player->flying ? speed : 0, sunHeight);
     }
+    around.waterSide = WaterSide(around.waterFrom, Vector3Subtract(player->camera.target, at));
+    SoundSetAmbience(around);
 
     if (player->flying || !player->grounded) {
         wasGrounded = player->flying; // switching to walking in mid-air still lands

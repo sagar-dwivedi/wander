@@ -58,6 +58,25 @@ int main(void) {
     Loudness(12);
     assert(Loudness(2) < 0.0001f);
 
+    // Water on one side is louder in that ear
+    for (int side = -1; side <= 1; side += 2) {
+        static float buffer[2 * 441];
+        double ear[2] = {0};
+        SoundSetAmbience((Ambience){.water = 1, .waterSide = (float)side});
+        for (int block = 0; block < 600; block++) {
+            SoundRender(buffer, 441);
+            if (block < 200) continue;
+            for (int i = 0; i < 2 * 441; i++) ear[i % 2] += fabsf(buffer[i]);
+        }
+        assert(ear[side > 0] > 1.5 * ear[side < 0]);
+    }
+    // Facing north (-z), east (+x) is on the right; turn round and it is on the left
+    assert(WaterSide((Vector2){1, 0}, (Vector3){0, 0, -1}) > 0.99f);
+    assert(WaterSide((Vector2){1, 0}, (Vector3){0, 0, 1}) < -0.99f);
+    assert(fabsf(WaterSide((Vector2){1, 0}, (Vector3){1, -0.5f, 0})) < 0.01f); // straight ahead
+    SoundSetAmbience((Ambience){0});
+    Loudness(10);
+
     // The ground underfoot and the surroundings come from the world itself
     TerrainSeed(1);
     int seen[GROUND_KINDS] = {0}, nearWater = 0, quiet = 0;
