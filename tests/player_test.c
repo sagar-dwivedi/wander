@@ -25,6 +25,82 @@ static float JumpHeight(float seconds) {
     return best - start;
 }
 
+// Somewhere dry with the given steepness all around and nothing to bump into
+static Player StandWhere(float least, float most) {
+    for (int i = 0; i < 4000000; i++) {
+        float x = (i % 2000) * 3.0f - 3000, z = (float)(i / 2000) * 3.0f - 3000;
+        float s = Vector2Length(Slope(x, z));
+        if (TerrainBed(x, z) < 6 || s < least || s > most) continue;
+        bool clear = true;
+        for (int dz = -12; dz <= 12 && clear; dz += 2)
+            for (int dx = -12; dx <= 12 && clear; dx += 2) {
+                Vector2 push = PropsPush(x + dx, z + dz, 1.5f);
+                float there = Vector2Length(Slope(x + dx / 4.0f, z + dz / 4.0f));
+                clear = push.x == 0 && push.y == 0 && PropsGround(x + dx, z + dz) == -INFINITY && there >= least * 0.8f && there <= most * 1.2f;
+            }
+        if (!clear) continue;
+        float eye = Footing(x, z) + EYE_HEIGHT;
+        return (Player){.camera = {.position = {x, eye, z}, .target = {x + 1, eye, z}, .up = {0, 1, 0}, .fovy = 60}, .grounded = true};
+    }
+    assert(!"no such ground");
+    return (Player){0};
+}
+
+static void Face(Player *p, Vector2 way) {
+    p->camera.target = (Vector3){p->camera.position.x + way.x, p->camera.position.y, p->camera.position.z + way.y};
+}
+
+static void Hold(Player *p, PlayerInput input, float time) {
+    for (float t = 0; t < time - 0.001f; t += 1 / 120.0f) PlayerUpdate(p, input, 1 / 120.0f);
+}
+
+static void WalkingFeel(void) {
+    PlayerInput go = {.move = {1, 0, 0}};
+
+    // Speed builds up and dies away, rather than starting and stopping at once
+    Player p = StandWhere(0, 0.04f);
+    PlayerUpdate(&p, go, 1 / 120.0f);
+    assert(Vector2Length(p.velocity) < WALK_SPEED * 0.2f);
+    Hold(&p, go, 0.6f);
+    assert(fabsf(Vector2Length(p.velocity) - WALK_SPEED) < 0.6f);
+    PlayerUpdate(&p, (PlayerInput){0}, 1 / 120.0f);
+    assert(Vector2Length(p.velocity) > WALK_SPEED * 0.8f);
+    Hold(&p, (PlayerInput){0}, 0.6f);
+    assert(Vector2Length(p.velocity) < 0.1f);
+
+    // The head bobs only while walking, and by no more than a little
+    p = StandWhere(0, 0.04f);
+    float low = 0, high = 0;
+    for (int i = 0; i < 360; i++) {
+        PlayerUpdate(&p, go, 1 / 120.0f);
+        float bob = PlayerView(&p).position.y - p.camera.position.y;
+        low = fminf(low, bob), high = fmaxf(high, bob);
+    }
+    assert(high > 0.02f && low < -0.02f && high <= 0.08f && low >= -0.08f);
+    assert(p.steps >= 6 && p.steps <= 9); // about 2.4 a second for 3 seconds
+    Hold(&p, (PlayerInput){0}, 1.5f);
+    assert(fabsf(PlayerView(&p).position.y - p.camera.position.y) < 0.001f);
+
+    // Slower uphill than downhill
+    float speed[2];
+    for (int down = 0; down < 2; down++) {
+        p = StandWhere(0.35f, 0.6f);
+        Vector2 way = Vector2Normalize(Slope(p.camera.position.x, p.camera.position.z));
+        Face(&p, down ? Vector2Negate(way) : way);
+        Hold(&p, go, 0.5f);
+        speed[down] = Vector2Length(p.velocity);
+    }
+    assert(speed[0] < WALK_SPEED * 0.9f && speed[1] > WALK_SPEED * 1.02f);
+
+    // Too steep to stand on: slides downhill, and can't be walked or jumped up
+    p = StandWhere(1.5f, 3);
+    Vector2 way = Vector2Normalize(Slope(p.camera.position.x, p.camera.position.z));
+    float height = Feet(&p);
+    Face(&p, way);
+    Hold(&p, (PlayerInput){.move = {1, 0, 0}, .fast = true, .jump = true}, 0.5f);
+    assert(Feet(&p) < height - 0.5f);
+}
+
 int main(void) {
     for (int seed = 0; seed < 20; seed++) {
         TerrainSeed(seed);
@@ -37,6 +113,8 @@ int main(void) {
     float expected = JUMP_SPEED * JUMP_SPEED / (2 * GRAVITY);
     assert(fabsf(JumpHeight(1 / 240.0f) - expected) < 0.02f);
     assert(fabsf(JumpHeight(1 / 30.0f) - expected) < 0.05f);
+
+    WalkingFeel();
 
     // A long run: feet stay on the ground, or float in deep water, up and down every hill
     Player p = PlayerSpawn();
@@ -52,9 +130,10 @@ int main(void) {
         Vector2 trunk = PropsPush(now.x, now.z, BODY_RADIUS - 0.01f);
         assert(trunk.x == 0 && trunk.y == 0); // never inside a tree
         trunk = PropsPush(now.x, now.z, 1);
-        if (trunk.x != 0 || trunk.y != 0) { bumped++; continue; } // brushing past one changes the speed
-        if (bed > 1) dry++, assert(fabsf(speed - RUN_SPEED) < 0.2f);
-        if (bed < -5) floating++, assert(fabsf(speed - RUN_SPEED * (1 - WATER_SLOWDOWN)) < 0.2f);
+        if (trunk.x != 0 || trunk.y != 0) bumped++;
+        assert(speed < 40); // sliding never runs away
+        if (bed > 1) dry++;
+        if (bed < -5) floating++, assert(speed < RUN_SPEED * (1 - WATER_SLOWDOWN) + 5); // slows on entering
     }
     assert(floating > 500 && dry > 500 && bumped > 50); // all were really tested
 
@@ -64,7 +143,8 @@ int main(void) {
         Player before = p;
         PlayerInput run = {.move = {1, 1, 0}, .fast = true};
         PlayerUpdate(&p, run, 1 / 60.0f);
-        if (Feet(&before) < 1 || Feet(&p) - Feet(&before) < 0.2f) continue; // only steep, dry climbs
+        Vector2 slope = Slope(p.camera.position.x, p.camera.position.z); // where the jump starts
+        if (Feet(&before) < 1 || Feet(&p) - Feet(&before) < 0.1f || Vector2Length(slope) > SLIDE_SLOPE) continue; // only steep, dry climbs
         uphill++;
         Player jumper = p;
         run.jump = true;

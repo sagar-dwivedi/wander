@@ -99,20 +99,15 @@ int main(void) {
     assert(nearWater > 0 && quiet > 0);
     assert(SoundAmbience((Vector3){0, 200, 0}, 160, 0.5f).wind > SoundAmbience((Vector3){0, 20, 0}, 0, 0.5f).wind);
 
-    // Footsteps come at a human pace, however fast the player covers ground
-    static const struct { float speed, fewest, most; } paces[] = {{3.5f, 1.7f, 2.4f}, {7, 2.0f, 2.8f}, {16, 2.7f, 3.5f}};
-    for (int i = 0; i < 3; i++) {
-        Player player = {.grounded = true};
+    // Each footstep the player takes is heard once
+    Player player = {.grounded = true};
+    SoundUpdate(&player, 1.0f / 60, 0.5f);
+    unsigned int before = atomic_load(&stepCount);
+    for (int frame = 0; frame < 600; frame++) {
+        if (frame % 60 == 0) player.steps++;
         SoundUpdate(&player, 1.0f / 60, 0.5f);
-        unsigned int before = atomic_load(&stepCount);
-        for (int frame = 0; frame < 600; frame++) { // ten seconds
-            player.camera.position.x += paces[i].speed / 60;
-            SoundUpdate(&player, 1.0f / 60, 0.5f);
-        }
-        float rate = (atomic_load(&stepCount) - before) / 10.0f;
-        printf("%.1f units a second: %.1f steps a second\n", paces[i].speed, rate);
-        assert(rate >= paces[i].fewest && rate <= paces[i].most);
     }
+    assert(atomic_load(&stepCount) - before == 10);
 
     puts("sound tests passed");
     return 0;

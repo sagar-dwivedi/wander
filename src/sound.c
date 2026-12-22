@@ -6,9 +6,6 @@
 #include <math.h>
 #include <stdatomic.h>
 
-// Footsteps a second at a speed. The game moves faster than real legs could, so strides
-// are long and the pace stays human.
-#define CADENCE(speed) (1.8f + 0.09f * (speed))
 #define LISTEN_EVERY 0.25f // seconds between looking around for water and trees
 
 // --- Passed from the game to the audio thread -------------------------------
@@ -426,7 +423,8 @@ Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight) {
 
 static AudioStream stream;
 static Vector3 lastPosition;
-static float walked, sinceListen = LISTEN_EVERY;
+static float sinceListen = LISTEN_EVERY;
+static unsigned int stepsHeard;
 static bool wasGrounded = true;
 static Ambience around;
 
@@ -465,17 +463,16 @@ void SoundUpdate(const Player *player, float seconds, float sunHeight) {
     around.waterSide = WaterSide(around.waterFrom, Vector3Subtract(player->camera.target, at));
     SoundSetAmbience(around);
 
+    bool stepped = player->steps != stepsHeard;
+    stepsHeard = player->steps;
     if (player->flying || !player->grounded) {
         wasGrounded = player->flying; // switching to walking in mid-air still lands
-        walked = 0;
         return;
     }
     bool landed = !wasGrounded;
     wasGrounded = true;
     bool running = speed > 10;
-    walked += speed > 0 ? moved : 0;
-    if (landed || (speed > 0 && walked >= speed / CADENCE(speed))) {
-        walked = 0;
+    if (landed || stepped) {
         SoundStep(SoundGroundAt(at.x, at.z), landed ? 1.6f : running ? 1.0f : 0.65f);
     }
 }

@@ -14,6 +14,17 @@
 #define GRAVITY 22.0f
 #define FLOAT_DEPTH 1.0f // how deep the player's feet sink before they float
 #define WATER_SLOWDOWN 0.5f // share of speed lost when floating
+#define GRIP 10.0f          // how quickly walking speed follows what is wanted, per second
+#define BRAKE 12.0f         // and stopping
+#define LOOSE 2.0f          // in the air or sliding
+#define SLIDE_SLOPE 1.2f    // rise over run; steeper than this (50 degrees) can't be stood on
+#define UPHILL_COST 0.6f
+#define DOWNHILL_GAIN 0.25f
+// Footsteps a second at a speed. The game moves faster than real legs could, so strides
+// are long and the pace stays human.
+#define CADENCE(speed) (1.8f + 0.09f * (speed))
+#define BOB_HEIGHT 0.05f
+#define BOB_SWAY 0.025f
 
 // Where feet come to rest: the ground, a rock, or partway into deep water
 static float Footing(float x, float z) {
@@ -43,6 +54,8 @@ static void Raise(Camera3D *camera, float amount) {
 
 static void Fly(Player *player, PlayerInput input, float seconds) {
     Camera3D *camera = &player->camera;
+    player->velocity = (Vector2){0};
+    player->swing = 0;
     float speed = input.fast ? FLY_FAST_SPEED : FLY_SPEED;
     Vector3 step = Vector3Scale(Vector3Normalize(input.move), speed * seconds); // diagonals are no faster
     UpdateCameraPro(camera, step, (Vector3){input.look.x, input.look.y, 0}, 0);
@@ -53,20 +66,62 @@ static void Fly(Player *player, PlayerInput input, float seconds) {
     player->grounded = false;
 }
 
+// The way the camera faces, flattened onto the ground
+static Vector2 Forward(const Camera3D *camera) {
+    return Vector2Normalize((Vector2){camera->target.x - camera->position.x, camera->target.z - camera->position.z});
+}
+
+// Which way the land rises, and how steeply (rise over run). Flat on rocks, logs and water.
+static Vector2 Slope(float x, float z) {
+    float bed = TerrainBed(x, z);
+    if (bed < 0 || PropsGround(x, z) > bed) return (Vector2){0};
+    return (Vector2){TerrainBed(x + 0.5f, z) - TerrainBed(x - 0.5f, z), TerrainBed(x, z + 0.5f) - TerrainBed(x, z - 0.5f)};
+}
+
+static void Shift(Camera3D *camera, float x, float z) {
+    camera->position.x += x, camera->target.x += x;
+    camera->position.z += z, camera->target.z += z;
+}
+
 static void Walk(Player *player, PlayerInput input, float seconds) {
     Camera3D *camera = &player->camera;
+    UpdateCameraPro(camera, (Vector3){0}, (Vector3){input.look.x, input.look.y, 0}, 0); // turn only
+
     float speed = input.fast ? RUN_SPEED : WALK_SPEED;
     float feet = camera->position.y - EYE_HEIGHT;
     speed *= 1 - WATER_SLOWDOWN * Clamp(-feet / FLOAT_DEPTH, 0, 1);
-    input.move.z = 0;
-    Vector3 step = Vector3Scale(Vector3Normalize(input.move), speed * seconds);
-    UpdateCameraPro(camera, step, (Vector3){input.look.x, input.look.y, 0}, 0);
+
+    Vector2 ahead = Forward(camera), right = {-ahead.y, ahead.x};
+    Vector2 wanted = Vector2Add(Vector2Scale(ahead, input.move.x), Vector2Scale(right, input.move.y));
+    wanted = Vector2Scale(Vector2Normalize(wanted), speed); // diagonals are no faster
+
+    Vector2 slope = player->grounded ? Slope(camera->position.x, camera->position.z) : (Vector2){0};
+    float steepness = Vector2Length(slope);
+    Vector2 uphill = Vector2Normalize(slope);
+    bool sliding = steepness > SLIDE_SLOPE;
+    if (sliding) { // no climbing: drop the part of the wish that points up the slope
+        wanted = Vector2Subtract(wanted, Vector2Scale(uphill, fmaxf(Vector2DotProduct(wanted, uphill), 0)));
+    } else if (Vector2Length(wanted) > 0) { // rise per unit walked: slower up, a little faster down
+        float rise = Vector2DotProduct(Vector2Normalize(wanted), slope);
+        wanted = Vector2Scale(wanted, rise > 0 ? 1 / (1 + UPHILL_COST * rise) : 1 + DOWNHILL_GAIN * fminf(-rise, 1));
+    }
+
+    float rate = !player->grounded || sliding ? LOOSE : Vector2Length(wanted) > 0 ? GRIP : BRAKE;
+    player->velocity = Vector2Lerp(player->velocity, wanted, 1 - expf(-rate * seconds));
+    if (sliding) { // the part of gravity that runs along the slope, seen from above
+        float pull = GRAVITY * steepness / (1 + steepness * steepness);
+        player->velocity = Vector2Subtract(player->velocity, Vector2Scale(uphill, pull * seconds));
+    }
+
+    Vector2 start = {camera->position.x, camera->position.z};
+    Shift(camera, player->velocity.x * seconds, player->velocity.y * seconds);
 
     Vector2 push = PropsPush(camera->position.x, camera->position.z, BODY_RADIUS);
-    camera->position = Vector3Add(camera->position, (Vector3){push.x, 0, push.y});
-    camera->target = Vector3Add(camera->target, (Vector3){push.x, 0, push.y});
+    Shift(camera, push.x, push.y);
+    Vector2 out = Vector2Normalize(push); // keep only the speed along the trunk, so we slide round it
+    player->velocity = Vector2Subtract(player->velocity, Vector2Scale(out, fminf(Vector2DotProduct(player->velocity, out), 0)));
 
-    if (player->grounded && input.jump) {
+    if (player->grounded && input.jump && !sliding) {
         player->riseSpeed = JUMP_SPEED;
         player->grounded = false;
     }
@@ -82,6 +137,29 @@ static void Walk(Player *player, PlayerInput input, float seconds) {
         player->riseSpeed = 0;
     }
     Raise(camera, feet + EYE_HEIGHT - camera->position.y);
+
+    // Footsteps, counted from the ground actually covered
+    float moved = Vector2Distance(start, (Vector2){camera->position.x, camera->position.z});
+    float pace = seconds > 0 ? moved / seconds : 0;
+    bool stepping = player->grounded && !sliding && pace > 1;
+    if (stepping) {
+        player->stride += CADENCE(pace) * seconds;
+        if (player->stride >= 1) player->stride -= 1, player->steps++;
+    } else {
+        player->stride = 0.6f; // so the first step comes soon after setting off
+    }
+    float swing = stepping ? fminf(pace / WALK_SPEED, 1.5f) : 0;
+    player->swing += (swing - player->swing) * (1 - expf(-8 * seconds));
+}
+
+Camera3D PlayerView(const Player *player) {
+    Camera3D view = player->camera;
+    // Lowest as each foot lands, and leaning a little to that side
+    Vector2 ahead = Forward(&view);
+    float side = sinf(PI * (player->stride + (player->steps & 1))) * BOB_SWAY * player->swing;
+    Raise(&view, -cosf(2 * PI * player->stride) * BOB_HEIGHT * player->swing);
+    Shift(&view, -ahead.y * side, ahead.x * side);
+    return view;
 }
 
 void PlayerUpdate(Player *player, PlayerInput input, float seconds) {

@@ -8,6 +8,9 @@ typedef struct {
     float riseSpeed; // units per second; negative when falling
     bool flying;
     bool grounded;   // standing, or floating in water
+    Vector2 velocity;     // on foot, in world x and z
+    float stride, swing;  // how far through this step, 0 to 1; how much the head bobs, 0 to 1
+    unsigned int steps;   // footsteps taken
 } Player;
 
 typedef struct {
@@ -18,5 +21,6 @@ typedef struct {
 
 Player PlayerSpawn(void); // on dry land near the origin; call after TerrainSeed
 void PlayerUpdate(Player *player, PlayerInput input, float seconds);
+Camera3D PlayerView(const Player *player); // the camera with the head bob, for drawing
 
 #endif

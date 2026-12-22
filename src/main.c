@@ -42,11 +42,12 @@ int main(void) {
     SoundLoad();
     bool muted = false;
 
-    bool showStats = false;
+    bool showStats = false, headBob = true;
     float hour = 8; // morning
 
     while (!WindowShouldClose()) { // Esc quits
         if (IsKeyPressed(KEY_F3)) showStats = !showStats;
+        if (IsKeyPressed(KEY_B)) headBob = !headBob;
         if (IsKeyPressed(KEY_M)) SetMasterVolume((muted = !muted) ? 0 : 1);
         if (IsKeyPressed(KEY_F)) player.flying = !player.flying;
         PlayerUpdate(&player, ReadInput(), fminf(GetFrameTime(), LONGEST_FRAME));
@@ -54,16 +55,17 @@ int main(void) {
         hour = fmodf(hour + seconds * (24 / (DAY_MINUTES * 60) + (IsKeyDown(KEY_T) ? SKIP_HOURS : 0)), 24);
         ShadingSetHour(hour);
         SoundUpdate(&player, GetFrameTime(), DaylightAt(hour).sun.y);
-        Vector3 eye = player.camera.position;
+        Camera3D view = headBob ? PlayerView(&player) : player.camera;
+        Vector3 eye = view.position;
         TerrainUpdate(eye);
 
         BeginDrawing();
         ClearBackground(BLACK);
-        BeginMode3D(player.camera);
+        BeginMode3D(view);
         int drawn = TerrainDraw(eye);
         EndMode3D();
         const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, M mute, Esc quit"
-                                         : "Walking: WASD move, Shift run, Space jump, F fly, T time, M mute, Esc quit";
+                                         : "Walking: WASD move, Shift run, Space jump, F fly, T time, B head bob, M mute, Esc quit";
         DrawText(help, 11, 11, 20, BLACK); // dark edge, readable by day and by night
         DrawText(help, 10, 10, 20, RAYWHITE);
         if (showStats) {
