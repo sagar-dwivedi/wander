@@ -8,7 +8,47 @@
 #define SHADOW_SIZE 2048 // pixels per side
 #define EYE_WRAP 4096.0f // every texture repeats a whole number of times in this distance
 
-static const Vector3 SUN = {SUN_DIRECTION};
+static Daylight current;
+
+// --- Time of day ------------------------------------------------------------
+
+Daylight DaylightAt(float hour) {
+    // Sky and light colours for some heights of the sun, blended in between
+    static const struct { float height; Vector3 sunColor, zenith, horizon, glow, skyAmbient, groundAmbient; } keys[] = {
+        {-0.20f, {0, 0, 0}, {0.006f, 0.011f, 0.032f}, {0.022f, 0.036f, 0.075f}, {0, 0, 0}, {0.16f, 0.23f, 0.42f}, {0.08f, 0.09f, 0.12f}},
+        {0.00f, {2.2f, 0.75f, 0.25f}, {0.045f, 0.070f, 0.20f}, {0.50f, 0.24f, 0.16f}, {0.90f, 0.32f, 0.08f}, {0.18f, 0.20f, 0.32f}, {0.09f, 0.07f, 0.065f}},
+        {0.18f, {3.0f, 1.9f, 0.95f}, {0.09f, 0.19f, 0.45f}, {0.75f, 0.52f, 0.36f}, {0.75f, 0.42f, 0.14f}, {0.28f, 0.33f, 0.48f}, {0.14f, 0.11f, 0.07f}},
+        {0.50f, {3.0f, 2.6f, 2.05f}, {0.10f, 0.26f, 0.58f}, {0.55f, 0.68f, 0.82f}, {0.50f, 0.36f, 0.20f}, {0.34f, 0.45f, 0.62f}, {0.16f, 0.14f, 0.09f}},
+    };
+    const int last = sizeof keys / sizeof *keys - 1;
+
+    float angle = (hour - 6) / 24 * 2 * PI;
+    // The path is tilted, so the sun is never straight overhead
+    Vector3 sun = {cosf(angle), sinf(angle) * 0.866f, sinf(angle) * 0.5f};
+    int i = 0;
+    while (i < last - 1 && sun.y > keys[i + 1].height) i++;
+    float t = SmoothStep(keys[i].height, keys[i + 1].height, sun.y);
+#define BLEND(field) Vector3Lerp(keys[i].field, keys[i + 1].field, t)
+    Daylight d = {
+        .zenith = BLEND(zenith),
+        .horizon = BLEND(horizon),
+        .glow = BLEND(glow),
+        .skyAmbient = BLEND(skyAmbient),
+        .groundAmbient = BLEND(groundAmbient),
+        .sun = sun,
+        .night = {SmoothStep(0.05f, -0.2f, sun.y), 0, 0},
+    };
+    // Shadows come from whichever is up. Both fade to nothing at the horizon, so the swap can't be seen.
+    bool day = sun.y > 0;
+    d.light = day ? sun : Vector3Negate(sun);
+    d.lightColor = Vector3Scale(day ? BLEND(sunColor) : (Vector3){0.50f, 0.65f, 1.0f}, SmoothStep(0, 0.08f, d.light.y));
+#undef BLEND
+    d.light.y = fmaxf(d.light.y, 0.12f); // or shadows would stretch without end
+    d.light = Vector3Normalize(d.light);
+    return d;
+}
+
+void ShadingSetHour(float hour) { current = DaylightAt(hour); }
 
 static Texture2D noiseTexture;
 static unsigned int shadowBuffer, shadowTexture, skyVao;
@@ -36,13 +76,21 @@ static const char *skyFragmentShader =
     "void main() {\n"
     "    vec3 dir = normalize(ray);\n"
     "    vec3 c = skyColor(dir);\n"
-    "    float sun = dot(dir, SUN);\n"
-    "    c += vec3(40.0, 34.0, 25.0) * smoothstep(0.99980, 0.99990, sun);\n"
+    "    float sun = dot(dir, daylight[7]);\n"
+    "    float above = smoothstep(-0.02, 0.02, dir.y), night = daylight[8].x;\n"
+    "    c += mix(vec3(30.0, 9.0, 2.0), vec3(40.0, 34.0, 25.0), smoothstep(0.0, 0.3, daylight[7].y)) * smoothstep(0.99980, 0.99990, sun) * above;\n"
+    "    vec3 spot = dir * 220.0, cell = floor(spot);\n" // a star in a few of many small boxes of sky
+    "    float pick = fract(sin(dot(cell, vec3(12.99, 78.23, 37.72))) * 43758.55);\n"
+    "    float star = step(0.994, pick) * smoothstep(0.45, 0.1, length(spot - cell - 0.5));\n"
+    "    c += vec3(0.9, 0.95, 1.1) * star * fract(pick * 977.0) * night * smoothstep(0.0, 0.2, dir.y);\n"
+    "    float moon = smoothstep(0.99975, 0.99982, -sun);\n"
+    "    c += vec3(1.5, 1.6, 1.8) * moon * above * night * (0.7 + 0.6 * texture(noise, dir.xz * 9.0).g);\n"
     "    vec2 p = dir.xz / (max(dir.y, 0.0) + 0.1) * 0.12 + time * 0.0008;\n" // clouds on a flat layer above
     "    float d = texture(noise, p).r * 0.6 + texture(noise, p * 3.0 + 0.3).r * 0.27 + texture(noise, p * 9.0).g * 0.13;\n"
     "    float cloud = smoothstep(0.50, 0.72, d) * smoothstep(0.02, 0.22, dir.y);\n"
-    "    vec3 lit = mix(vec3(1.5, 1.42, 1.3), vec3(0.62, 0.68, 0.78), smoothstep(0.55, 0.95, d));\n" // thick parts are greyer
-    "    lit += vec3(1.2, 0.9, 0.6) * pow(max(sun, 0.0), 24.0);\n"
+    "    vec3 bright = daylight[5] * 1.2 + SUNLIGHT * 0.36 + daylight[4] * 0.3;\n"
+    "    vec3 lit = mix(bright, daylight[5] * 1.3, smoothstep(0.55, 0.95, d));\n" // thick parts are greyer
+    "    lit += daylight[4] * 2.0 * pow(max(sun, 0.0), 24.0);\n"
     "    color = finish(mix(c, lit, cloud * 0.92));\n"
     "}\n";
 
@@ -59,6 +107,7 @@ WorldShader WorldShaderLoad(const char *name, const char *vertex, const char *fr
         .time = GetShaderLocation(shader, "time"),
         .noise = GetShaderLocation(shader, "noise"),
         .shadowMap = GetShaderLocation(shader, "shadowMap"),
+        .daylight = GetShaderLocation(shader, "daylight"),
     };
 }
 
@@ -100,6 +149,7 @@ static Texture2D LoadNoise(void) {
 }
 
 void ShadingLoad(void) {
+    if (current.sun.y == 0) ShadingSetHour(12); // unless the game has set a time already
     noiseTexture = LoadNoise();
     skyShader = WorldShaderLoad("sky", skyVertexShader, skyFragmentShader);
     skyVao = rlLoadVertexArray();
@@ -123,7 +173,7 @@ void ShadingFrame(Vector3 eye) {
     wrappedEye = (Vector2){fmodf(eye.x, EYE_WRAP), fmodf(eye.z, EYE_WRAP)};
 
     // Look from the sun towards the camera. Moving only by whole shadow pixels stops shadow edges crawling.
-    Matrix look = MatrixLookAt(Vector3Scale(SUN, SHADOW_DEPTH), Vector3Zero(), (Vector3){0, 1, 0});
+    Matrix look = MatrixLookAt(Vector3Scale(current.light, SHADOW_DEPTH), Vector3Zero(), (Vector3){0, 1, 0});
     double pixel = 2.0 * SHADOW_RANGE / SHADOW_SIZE;
     look.m12 += (float)fmod((double)look.m0 * eye.x + (double)look.m4 * eye.y + (double)look.m8 * eye.z, pixel);
     look.m13 += (float)fmod((double)look.m1 * eye.x + (double)look.m5 * eye.y + (double)look.m9 * eye.z, pixel);
@@ -142,6 +192,7 @@ void WorldShaderUse(const WorldShader *s, Matrix mvp) { // names a shader doesn'
     rlSetUniform(s->time, &frameTime, RL_SHADER_UNIFORM_FLOAT, 1); // tree shadows sway too
     if (s->noise < 0) return; // only casting shadows
     rlSetUniformMatrix(s->sunMvp, sunMvp);
+    rlSetUniform(s->daylight, &current, RL_SHADER_UNIFORM_VEC3, sizeof current / sizeof(Vector3));
     rlSetUniform(s->eye, &wrappedEye, RL_SHADER_UNIFORM_VEC2, 1);
     BindTexture(1, noiseTexture.id, s->noise);
     BindTexture(2, shadowTexture, s->shadowMap);

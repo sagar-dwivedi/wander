@@ -67,7 +67,9 @@ int main(void) {
         seen[g]++;
         if (g == GROUND_WATER) assert(TerrainBed(x, z) < 0);
         if (i % 20) continue;
-        Ambience a = SoundAmbience((Vector3){x, TerrainHeight(x, z) + 1.8f, z}, 0);
+        Vector3 at = {x, TerrainHeight(x, z) + 1.8f, z};
+        Ambience a = SoundAmbience(at, 0, 0.6f), night = SoundAmbience(at, 0, -0.5f);
+        assert(night.birds == 0 && night.insects >= a.insects);
         assert(a.wind >= 0 && a.wind <= 1 && a.water >= 0 && a.water <= 1 && a.birds >= 0 && a.birds <= 1);
         assert(a.leaves >= 0 && a.leaves <= 1 && a.insects >= 0 && a.insects <= 1);
         if (g == GROUND_WATER) assert(a.water > 0.5f);
@@ -76,7 +78,22 @@ int main(void) {
     }
     for (int g = 0; g < GROUND_KINDS; g++) assert(seen[g] > 0);
     assert(nearWater > 0 && quiet > 0);
-    assert(SoundAmbience((Vector3){0, 200, 0}, 160).wind > SoundAmbience((Vector3){0, 20, 0}, 0).wind);
+    assert(SoundAmbience((Vector3){0, 200, 0}, 160, 0.5f).wind > SoundAmbience((Vector3){0, 20, 0}, 0, 0.5f).wind);
+
+    // Footsteps come at a human pace, however fast the player covers ground
+    static const struct { float speed, fewest, most; } paces[] = {{3.5f, 1.7f, 2.4f}, {7, 2.0f, 2.8f}, {16, 2.7f, 3.5f}};
+    for (int i = 0; i < 3; i++) {
+        Player player = {.grounded = true};
+        SoundUpdate(&player, 1.0f / 60, 0.5f);
+        unsigned int before = atomic_load(&stepCount);
+        for (int frame = 0; frame < 600; frame++) { // ten seconds
+            player.camera.position.x += paces[i].speed / 60;
+            SoundUpdate(&player, 1.0f / 60, 0.5f);
+        }
+        float rate = (atomic_load(&stepCount) - before) / 10.0f;
+        printf("%.1f units a second: %.1f steps a second\n", paces[i].speed, rate);
+        assert(rate >= paces[i].fewest && rate <= paces[i].most);
+    }
 
     puts("sound tests passed");
     return 0;

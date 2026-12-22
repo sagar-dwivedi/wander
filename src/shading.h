@@ -9,13 +9,25 @@
 
 #define STRING(...) #__VA_ARGS__
 #define TO_STRING(...) STRING(__VA_ARGS__)
-#define SUN_DIRECTION 0.600, 0.540, 0.590 // length 1
 #define SHADOW_RANGE 120 // units around the camera that have shadows
 #define SHADOW_DEPTH 500 // how far towards the sun something can be and still cast one
 
+// The light at one time of day. All Vector3, so shaders take it as one array of vec3.
+typedef struct {
+    Vector3 light;      // towards whatever casts the shadows: the sun, or the moon at night
+    Vector3 lightColor;
+    Vector3 zenith, horizon, glow;  // the sky: overhead, at the edge, around the sun
+    Vector3 skyAmbient, groundAmbient;
+    Vector3 sun;        // towards the sun, also when it has set. The moon is opposite
+    Vector3 night;      // x: how clearly the stars show, 0 to 1
+} Daylight;
+
+Daylight DaylightAt(float hour);     // hour from 0 to 24; the sun rises at 6 and sets at 18
+void ShadingSetHour(float hour);     // used from the next ShadingFrame on
+
 typedef struct {
     Shader shader;
-    int mvp, sunMvp, eye, time, noise, shadowMap;
+    int mvp, sunMvp, eye, time, noise, shadowMap, daylight;
 } WorldShader;
 
 void ShadingLoad(void); // needs an open window
@@ -52,15 +64,16 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "uniform float time;\n" \
     "uniform sampler2D noise;\n"     /* r, g: two patterns; b, a: slope of r */ \
     "uniform sampler2D shadowMap;\n" \
-    "const vec3 SUN = vec3(" TO_STRING(SUN_DIRECTION) ");\n" \
-    "const vec3 SUNLIGHT = vec3(3.0, 2.6, 2.05);\n" \
+    "uniform vec3 daylight[9];\n"    /* a Daylight */ \
+    "#define SUN daylight[0]\n" \
+    "#define SUNLIGHT daylight[1]\n" \
     "\n" \
     "vec3 skyColor(vec3 dir) {\n" \
-    "    vec3 c = mix(vec3(0.10, 0.26, 0.58), vec3(0.55, 0.68, 0.82), exp(-3.5 * max(dir.y, 0.0)));\n" \
-    "    return c + vec3(0.50, 0.36, 0.20) * pow(max(dot(dir, SUN), 0.0), 12.0);\n" /* glow around the sun */ \
+    "    vec3 c = mix(daylight[2], daylight[3], exp(-3.5 * max(dir.y, 0.0)));\n" \
+    "    return c + daylight[4] * pow(max(dot(dir, daylight[7]), 0.0), 12.0);\n" /* glow around the sun */ \
     "}\n" \
     "vec3 skyLight(vec3 normal) {\n" /* light from the sky above and bounced off the ground below */ \
-    "    return mix(vec3(0.16, 0.14, 0.09), vec3(0.34, 0.45, 0.62), normal.y * 0.5 + 0.5);\n" \
+    "    return mix(daylight[6], daylight[5], normal.y * 0.5 + 0.5);\n" \
     "}\n" \
     "float sunShare(vec3 position, vec3 normal) {\n" /* 0 in full shadow, 1 in full sun */ \
     "    vec4 s = sunMvp * vec4(position + normal * 0.15, 1.0);\n" \
@@ -84,6 +97,7 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "    return mix(skyColor(normalize(position)), c, exp(-d * d));\n" \
     "}\n" \
     "vec4 finish(vec3 c) {\n" /* like a camera: bright parts roll off to white */ \
+    "    c = mix(c, dot(c, vec3(0.2, 0.6, 0.2)) * vec3(0.75, 0.95, 1.35), daylight[8].x * 0.65);\n" /* eyes see little colour by moonlight */ \
     "    c *= 0.7;\n" \
     "    c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);\n" \
     "    c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));\n" \

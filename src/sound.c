@@ -6,8 +6,9 @@
 #include <math.h>
 #include <stdatomic.h>
 
-#define STEP_LENGTH 0.9f // units walked between footsteps
-#define RUN_STEP_LENGTH 1.7f
+// Footsteps a second at a speed. The game moves faster than real legs could, so strides
+// are long and the pace stays human.
+#define CADENCE(speed) (1.8f + 0.09f * (speed))
 #define LISTEN_EVERY 0.25f // seconds between looking around for water and trees
 
 // --- Passed from the game to the audio thread -------------------------------
@@ -381,7 +382,7 @@ Ground SoundGroundAt(float x, float z) {
     return Forest(x, z, 1) > 0.3f ? GROUND_LEAVES : GROUND_GRASS;
 }
 
-Ambience SoundAmbience(Vector3 eye, float speed) {
+Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight) {
     // Closest water in a few rings around the player
     float water = 0;
     static const float rings[] = {3, 10, 22, 40};
@@ -398,9 +399,10 @@ Ambience SoundAmbience(Vector3 eye, float speed) {
     return (Ambience){
         .wind = Clamp(wind * (1 - 0.4f * forest), 0, 1),
         .water = water * SmoothStep(30, 5, above),
-        .birds = birds,
+        // Birds sleep at night, and are busiest just after sunrise and before sunset
+        .birds = Clamp(birds * SmoothStep(-0.1f, 0.05f, sunHeight) * (1.5f - 0.6f * SmoothStep(0.1f, 0.6f, sunHeight)), 0, 1),
         .leaves = forest * near,
-        .insects = meadow * near,
+        .insects = meadow * near * (1 - 0.7f * SmoothStep(-0.05f, 0.4f, sunHeight)), // loudest at night
     };
 }
 
@@ -427,7 +429,7 @@ void SoundUnload(void) {
     CloseAudioDevice();
 }
 
-void SoundUpdate(const Player *player, float seconds) {
+void SoundUpdate(const Player *player, float seconds, float sunHeight) {
     Vector3 at = player->camera.position;
     float moved = Vector2Distance((Vector2){at.x, at.z}, (Vector2){lastPosition.x, lastPosition.z});
     float speed = seconds > 0 && moved < 20 ? moved / seconds : 0; // a big jump is not movement
@@ -435,7 +437,7 @@ void SoundUpdate(const Player *player, float seconds) {
 
     if ((sinceListen += seconds) >= LISTEN_EVERY) {
         sinceListen = 0;
-        SoundSetAmbience(SoundAmbience(at, player->flying ? speed : 0));
+        SoundSetAmbience(SoundAmbience(at, player->flying ? speed : 0, sunHeight));
     }
 
     if (player->flying || !player->grounded) {
@@ -447,7 +449,7 @@ void SoundUpdate(const Player *player, float seconds) {
     wasGrounded = true;
     bool running = speed > 10;
     walked += speed > 0 ? moved : 0;
-    if (landed || walked > (running ? RUN_STEP_LENGTH : STEP_LENGTH)) {
+    if (landed || (speed > 0 && walked >= speed / CADENCE(speed))) {
         walked = 0;
         SoundStep(SoundGroundAt(at.x, at.z), landed ? 1.6f : running ? 1.0f : 0.65f);
     }

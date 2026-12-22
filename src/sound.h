@@ -13,11 +13,11 @@ typedef struct { float wind, water, birds, leaves, insects; } Ambience; // each 
 
 void SoundLoad(void); // carries on silently if there is no audio device
 void SoundUnload(void);
-void SoundUpdate(const Player *player, float seconds); // call every frame
+void SoundUpdate(const Player *player, float seconds, float sunHeight); // call every frame
 
 // The parts, usable without an audio device
 Ground SoundGroundAt(float x, float z);
-Ambience SoundAmbience(Vector3 eye, float speed);
+Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight); // sunHeight: y of the direction to the sun
 void SoundSetAmbience(Ambience ambience);
 void SoundStep(Ground ground, float loudness);
 void SoundRender(float *stereo, unsigned int frames); // runs on the audio thread
