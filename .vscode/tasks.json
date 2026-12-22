@@ -1,0 +1,7 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "debug build", "type": "shell", "command": "make debug", "group": { "kind": "build", "isDefault": true }, "problemMatcher": "$gcc" },
+    { "label": "run", "type": "shell", "command": "make run", "problemMatcher": "$gcc" }
+  ]
+}
