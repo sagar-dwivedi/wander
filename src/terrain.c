@@ -126,6 +126,35 @@ static const char *fragmentShader =
     "    color = vec4(mix(sky, c * light, exp(-d * d)), 1.0);\n"
     "}\n";
 
+// --- Visibility -------------------------------------------------------------
+
+typedef struct { Vector4 planes[6]; } Frustum;
+
+// The six sides of the camera's view. A point is inside when, for every plane,
+// x*px + y*py + z*pz + w >= 0.
+static Frustum FrustumFromMatrix(Matrix m) {
+    return (Frustum){{
+        {m.m3 + m.m0, m.m7 + m.m4, m.m11 + m.m8, m.m15 + m.m12},  // left
+        {m.m3 - m.m0, m.m7 - m.m4, m.m11 - m.m8, m.m15 - m.m12},  // right
+        {m.m3 + m.m1, m.m7 + m.m5, m.m11 + m.m9, m.m15 + m.m13},  // bottom
+        {m.m3 - m.m1, m.m7 - m.m5, m.m11 - m.m9, m.m15 - m.m13},  // top
+        {m.m3 + m.m2, m.m7 + m.m6, m.m11 + m.m10, m.m15 + m.m14}, // near
+        {m.m3 - m.m2, m.m7 - m.m6, m.m11 - m.m10, m.m15 - m.m14}, // far
+    }};
+}
+
+static bool FrustumSeesBox(const Frustum *f, BoundingBox box) {
+    for (int i = 0; i < 6; i++) {
+        Vector4 p = f->planes[i];
+        // If even the corner furthest along the plane is outside, the whole box is
+        float x = p.x > 0 ? box.max.x : box.min.x;
+        float y = p.y > 0 ? box.max.y : box.min.y;
+        float z = p.z > 0 ? box.max.z : box.min.z;
+        if (p.x * x + p.y * y + p.z * z + p.w < 0) return false;
+    }
+    return true;
+}
+
 // --- Chunks -----------------------------------------------------------------
 
 static unsigned char PackNormal(float v) { return (unsigned char)((v * 0.5f + 0.5f) * 255 + 0.5f); }
@@ -270,31 +299,4 @@ void TerrainUnload(void) {
     }
     rlUnloadVertexBuffer(sharedIndices);
     UnloadShader(shader);
-}
-
-// --- Visibility -------------------------------------------------------------
-
-// The six sides of the camera's view. A point is inside when, for every plane,
-// x*px + y*py + z*pz + w >= 0.
-Frustum FrustumFromMatrix(Matrix m) {
-    return (Frustum){{
-        {m.m3 + m.m0, m.m7 + m.m4, m.m11 + m.m8, m.m15 + m.m12},  // left
-        {m.m3 - m.m0, m.m7 - m.m4, m.m11 - m.m8, m.m15 - m.m12},  // right
-        {m.m3 + m.m1, m.m7 + m.m5, m.m11 + m.m9, m.m15 + m.m13},  // bottom
-        {m.m3 - m.m1, m.m7 - m.m5, m.m11 - m.m9, m.m15 - m.m13},  // top
-        {m.m3 + m.m2, m.m7 + m.m6, m.m11 + m.m10, m.m15 + m.m14}, // near
-        {m.m3 - m.m2, m.m7 - m.m6, m.m11 - m.m10, m.m15 - m.m14}, // far
-    }};
-}
-
-bool FrustumSeesBox(const Frustum *f, BoundingBox box) {
-    for (int i = 0; i < 6; i++) {
-        Vector4 p = f->planes[i];
-        // If even the corner furthest along the plane is outside, the whole box is
-        float x = p.x > 0 ? box.max.x : box.min.x;
-        float y = p.y > 0 ? box.max.y : box.min.y;
-        float z = p.z > 0 ? box.max.z : box.min.z;
-        if (p.x * x + p.y * y + p.z * z + p.w < 0) return false;
-    }
-    return true;
 }

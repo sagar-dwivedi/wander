@@ -2,8 +2,13 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include "terrain.h"
+#include <math.h>
 
 #define EYE_HEIGHT 2.0f // closest the camera gets to the ground
+#define FLY_SPEED 40.0f // units per second
+#define FLY_FAST_SPEED 160.0f
+#define MOUSE_SENSITIVITY 0.1f // degrees per pixel
+#define LONGEST_FRAME 0.1f // seconds; after a stall, don't move further than this allows
 
 static void Fly(Camera3D *camera) {
     Vector3 move = { // forward, right, up
@@ -11,10 +16,10 @@ static void Fly(Camera3D *camera) {
         IsKeyDown(KEY_D) - IsKeyDown(KEY_A),
         IsKeyDown(KEY_SPACE) - IsKeyDown(KEY_LEFT_CONTROL),
     };
-    float speed = IsKeyDown(KEY_LEFT_SHIFT) ? 160 : 40;
-    move = Vector3Scale(Vector3Normalize(move), speed * GetFrameTime()); // diagonals are no faster
+    float speed = IsKeyDown(KEY_LEFT_SHIFT) ? FLY_FAST_SPEED : FLY_SPEED;
+    move = Vector3Scale(Vector3Normalize(move), speed * fminf(GetFrameTime(), LONGEST_FRAME)); // diagonals are no faster
     Vector2 mouse = GetMouseDelta();
-    UpdateCameraPro(camera, move, (Vector3){mouse.x * 0.1f, mouse.y * 0.1f, 0}, 0);
+    UpdateCameraPro(camera, move, (Vector3){mouse.x * MOUSE_SENSITIVITY, mouse.y * MOUSE_SENSITIVITY, 0}, 0);
 
     // Stay above the ground
     float lift = TerrainHeight(camera->position.x, camera->position.z) + EYE_HEIGHT - camera->position.y;
