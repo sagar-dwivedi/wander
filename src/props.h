@@ -4,23 +4,28 @@
 #include "raylib.h"
 #include "terrain.h"
 
-// Trees, rocks and bushes. The land is split into square cells, each holding at most one.
+// Trees, fallen logs, rocks and bushes. The land is split into square cells, each holding at most one.
 #define PROP_CELL 8 // units per side
 #define PROPS_PER_CHUNK ((CHUNK_SIZE / PROP_CELL) * (CHUNK_SIZE / PROP_CELL))
 #define TREE_MAX_HEIGHT 13.0f
 
-typedef enum { PROP_TREE, PROP_ROCK, PROP_BUSH, PROP_KINDS } PropKind;
+// The standing trees come first: see PropIsTree
+typedef enum { PROP_PINE, PROP_BROADLEAF, PROP_DEAD, PROP_LOG, PROP_ROCK, PROP_BUSH, PROP_KINDS } PropKind;
 
 typedef struct {
     Vector3 position;
-    float size; // a tree's height, or the radius of a rock or bush
+    float size; // a tree's height, a log's length, or the radius of a rock or bush
     float turn; // radians
     PropKind kind;
 } Prop;
 
 bool PropInCell(int cellX, int cellZ, Prop *prop); // false if the cell is empty; same answer every time
+bool PropIsTree(PropKind kind);
+// How much tree canopy is above each land point of a chunk: 0 open sky, 255 deep forest.
+// out has (CHUNK_SIZE + 1) squared entries, rows along x.
+void PropsCanopy(int chunkX, int chunkZ, unsigned char *out);
 
-float PropsGround(float x, float z);                     // top of a rock here, or -INFINITY
+float PropsGround(float x, float z);                     // top of a rock or log here, or -INFINITY
 Vector2 PropsPush(float x, float z, float radius);       // moves a circle out of any tree trunk
 
 void PropsLoad(void); // needs an open window

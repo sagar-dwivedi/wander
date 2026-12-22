@@ -15,10 +15,12 @@
 #define INDEX_COUNT (CHUNK_SIZE * CHUNK_SIZE * 6)
 #define GL_SHORT 0x1402 // rlgl has no name for this one
 
-// 4 bytes. The vertex shader works out x and z from the vertex number.
+// 8 bytes. The vertex shader works out x and z from the vertex number.
 typedef struct {
     short height;                   // below 0 is under water
     unsigned char normalX, normalZ; // -1..1 stored as 0..255
+    unsigned char canopy;           // tree cover above, 0..255
+    unsigned char unused[3];        // keeps each vertex 8 bytes; odd sizes draw slowly
 } Vertex;
 
 typedef struct {
@@ -112,16 +114,19 @@ static const char *vertexShader =
     "const int SIDE = " TO_STRING(CHUNK_SIZE) " + 1;\n"
     "layout(location = 0) in float steps;\n"
     "layout(location = 1) in vec2 slope;\n"
+    "layout(location = 2) in float canopy;\n"
     "uniform mat4 mvp;\n"
     "uniform vec3 origin;\n" // chunk corner relative to the camera
     "out vec3 position;\n"   // relative to the camera
     "out float land;\n"
     "out vec2 normalXZ;\n"
+    "out float cover;\n"
     "void main() {\n"
     "    float height = steps / " TO_STRING(HEIGHT_STEPS) ".0;\n"
     "    land = height;\n"
     "    position = origin + vec3(gl_VertexID % SIDE, max(height, 0.0), gl_VertexID / SIDE);\n"
     "    normalXZ = slope * 2.0 - 1.0;\n"
+    "    cover = canopy;\n"
     "    gl_Position = mvp * vec4(position, 1.0);\n"
     "}\n";
 
@@ -130,6 +135,7 @@ static const char *fragmentShader =
     "in vec3 position;\n"
     "in float land;\n"
     "in vec2 normalXZ;\n"
+    "in float cover;\n"
     "out vec4 color;\n"
     GROUND_GLSL
     SHADE_GLSL
@@ -161,7 +167,10 @@ static const char *fragmentShader =
     "    float snowy = smoothstep(" TO_STRING(SNOW_LINE) ".0 - 8.0, " TO_STRING(SNOW_LINE) ".0 + 8.0, h) * smoothstep(0.60, 0.75, normal.y);\n"
     "    vec3 c = mix(vec3(0.44, 0.35, 0.21), grassColor(mid, wide), smoothstep(1.0, 3.0, h + (fine.r - 0.5) * 1.5));\n"
     "    c = mix(c, mix(vec3(0.13, 0.115, 0.10), vec3(0.23, 0.21, 0.185), mid.r), rocky);\n"
-    "    c *= 0.55 + 0.9 * fine.g;\n"
+    "    float shaded = cover * (1.0 - rocky) * smoothstep(1.0, 3.0, h);\n"
+    "    vec3 litter = mix(vec3(0.050, 0.032, 0.016), vec3(0.160, 0.100, 0.040), smoothstep(0.35, 0.70, fine.r * 0.6 + mid.g * 0.4));\n"
+    "    c = mix(c, litter, shaded * 0.9);\n" // fallen leaves and needles under trees
+    "    c *= (0.55 + 0.9 * fine.g) * (1.0 - 0.2 * shaded);\n"
     "    c *= mix(0.45, 1.0, smoothstep(0.0, 0.7, land));\n" // wet sand is darker
     "    c = mix(c, vec3(0.80, 0.84, 0.90), snowy);\n"
     "    normal = normalize(normal + vec3(fine.b - 0.5, 0.0, fine.a - 0.5) * mix(mix(0.5, 1.1, rocky), 0.25, snowy));\n"
@@ -209,7 +218,8 @@ static void SetVertexLayout(unsigned int vbo, int first, int divisor) {
     rlEnableVertexBuffer(vbo);
     rlSetVertexAttribute(0, 1, GL_SHORT, false, sizeof(Vertex), start + (int)offsetof(Vertex, height));
     rlSetVertexAttribute(1, 2, RL_UNSIGNED_BYTE, true, sizeof(Vertex), start + (int)offsetof(Vertex, normalX));
-    for (int i = 0; i < 2; i++) {
+    rlSetVertexAttribute(2, 1, RL_UNSIGNED_BYTE, true, sizeof(Vertex), start + (int)offsetof(Vertex, canopy));
+    for (int i = 0; i < 3; i++) {
         rlEnableVertexAttribute(i);
         rlSetVertexAttributeDivisor(i, divisor);
     }
@@ -224,6 +234,9 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
         for (int x = 0; x < SIDE + 2; x++)
             h[z][x] = LandHeight(originX + x - 1, originZ + z - 1);
 
+    unsigned char canopy[SIDE * SIDE];
+    PropsCanopy(chunkX, chunkZ, canopy);
+
     Vertex vertices[SIDE * SIDE];
     float low = INFINITY, high = 0;
     for (int z = 0; z < SIDE; z++) {
@@ -231,7 +244,7 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
             float y = h[z + 1][x + 1];
             Vector3 normal = Vector3Normalize((Vector3){
                 h[z + 1][x] - h[z + 1][x + 2], 2, h[z][x + 1] - h[z + 2][x + 1]});
-            vertices[z * SIDE + x] = (Vertex){PackHeight(y), PackNormal(normal.x), PackNormal(normal.z)};
+            vertices[z * SIDE + x] = (Vertex){PackHeight(y), PackNormal(normal.x), PackNormal(normal.z), canopy[z * SIDE + x], {0}};
             low = fminf(low, fmaxf(y, 0));
             high = fmaxf(high, y);
         }

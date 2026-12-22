@@ -10,7 +10,7 @@
 
 int main(void) {
     TerrainSeed(1);
-    int trees = 0, rocks = 0, bushes = 0, forests = 0, clearings = 0;
+    int count[PROP_KINDS] = {0}, young = 0, forests = 0, clearings = 0;
     for (int blockZ = -40; blockZ < 40; blockZ++) {
         for (int blockX = -40; blockX < 40; blockX++) {
             int here = 0;
@@ -21,18 +21,23 @@ int main(void) {
                 assert(PropInCell(cx, cz, &again) && again.position.x == p.position.x && again.size == p.size);
                 assert(CellAt(p.position.x) == cx && CellAt(p.position.z) == cz); // or collision would miss it
                 assert(TerrainBed(p.position.x, p.position.z) >= 3); // never in water
-                if (p.kind == PROP_TREE) {
-                    trees++, here++;
+                count[p.kind]++;
+                if (PropIsTree(p.kind)) {
+                    here++;
+                    young += p.size < 7;
                     assert(p.size <= TREE_MAX_HEIGHT && TerrainBed(p.position.x, p.position.z) < TREE_LINE);
+                    if (p.kind == PROP_BROADLEAF) assert(TerrainBed(p.position.x, p.position.z) < 32);
                     // Pushed out from any side, to just touching the trunk
                     float x = p.position.x + 0.1f, z = p.position.z - 0.2f;
                     Vector2 push = PropsPush(x, z, 0.35f);
                     float d = hypotf(x + push.x - p.position.x, z + push.y - p.position.z);
-                    assert(fabsf(d - (TRUNK_RADIUS * p.size + 0.35f)) < 0.01f);
-                } else if (p.kind == PROP_BUSH) {
-                    bushes++;
-                } else {
-                    rocks++;
+                    assert(fabsf(d - (TrunkRadius(p.kind) * p.size + 0.35f)) < 0.01f);
+                } else if (p.kind == PROP_LOG) { // can be stood on all along its length
+                    float dx = cosf(p.turn) * p.size * 0.4f, dz = sinf(p.turn) * p.size * 0.4f;
+                    float top = p.position.y + LOG_RADIUS * p.size * 1.69f;
+                    assert(PropsGround(p.position.x + dx, p.position.z + dz) >= top);
+                    assert(PropsGround(p.position.x - dx, p.position.z - dz) >= top);
+                } else if (p.kind == PROP_ROCK) {
                     assert(PropsGround(p.position.x, p.position.z) >= p.position.y + ROCK_HEIGHT * p.size - 0.001f);
                 }
             }
@@ -40,11 +45,29 @@ int main(void) {
             clearings += here < 3;
         }
     }
-    printf("%d trees, %d rocks, %d bushes in 6400 chunks; %d dense forest, %d nearly bare\n", trees, rocks, bushes, forests, clearings);
-    assert(trees > 10000 && rocks > 5000 && bushes > 5000 && forests > 200 && clearings > 1000);
+    int trees = count[PROP_PINE] + count[PROP_BROADLEAF] + count[PROP_DEAD];
+    printf("%d pines, %d broadleaf, %d dead, %d logs, %d rocks, %d bushes; %d young; %d dense forest, %d bare chunks\n",
+           count[PROP_PINE], count[PROP_BROADLEAF], count[PROP_DEAD], count[PROP_LOG], count[PROP_ROCK], count[PROP_BUSH], young, forests, clearings);
+    assert(trees > 10000 && count[PROP_ROCK] > 5000 && count[PROP_BUSH] > 5000 && forests > 200 && clearings > 1000);
+    assert(count[PROP_PINE] > count[PROP_BROADLEAF] && count[PROP_BROADLEAF] > trees / 20);
+    assert(count[PROP_DEAD] > trees / 50 && count[PROP_LOG] > trees / 100 && young > trees / 10);
 
-    MeshVertex v[MESH_MAX];
-    assert(BuildTree(v) <= MESH_MAX && BuildRock(v) <= MESH_MAX && BuildBush(v) <= MESH_MAX);
+    // Shade lies under trees, and neighbouring chunks agree along their shared edge
+    static unsigned char a[65 * 65], b[65 * 65];
+    int shaded = 0;
+    for (int chunk = -20; chunk < 20; chunk++) {
+        PropsCanopy(chunk, 3, a);
+        PropsCanopy(chunk + 1, 3, b);
+        for (int row = 0; row < 65; row++) assert(a[row * 65 + 64] == b[row * 65]);
+        for (int i = 0; i < 65 * 65; i++) shaded += a[i] > 128;
+    }
+    assert(shaded > 1000);
+
+    MeshVertex v[MESH_MAX * 2];
+    for (int kind = 0; kind < PROP_KINDS; kind++) {
+        int full = BuildShape(v, kind, false), simple = BuildShape(v, kind, true);
+        assert(full <= MESH_MAX && simple < full);
+    }
     puts("props tests passed");
     return 0;
 }

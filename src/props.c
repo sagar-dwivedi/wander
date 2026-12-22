@@ -6,17 +6,24 @@
 #include <math.h>
 #include <stddef.h>
 
-#define TRUNK_RADIUS 0.045f // all shapes are for a size of 1
+#define LOG_RADIUS 0.065f // all shapes are for a size of 1
 #define ROCK_SHOULDER 0.7f  // rocks slope gently inside this radius, steeply outside it
 #define ROCK_SHOULDER_HEIGHT 0.5f
 #define ROCK_HEIGHT 0.75f
 #define ROCK_SUNK 0.15f
-#define BATCH_MAX 32768 // of each kind on screen; solid forest in view needs about 20000
-#define MESH_MAX 600    // vertices
+#define DETAIL_RANGE 120.0f // beyond this, simple shapes are drawn
+#define SMALL_RANGE 320.0f  // bushes and logs are too small to see beyond this
+#define NEAR_MAX 2048       // of each kind with full detail
+#define FAR_MAX 24576       // of each kind with simple shapes
+#define MESH_MAX 960    // vertices
 
 // --- Placement --------------------------------------------------------------
 
 static float Fraction(unsigned int bits) { return (bits & 1023) / 1024.0f; }
+
+bool PropIsTree(PropKind kind) { return kind <= PROP_DEAD; }
+
+static float TrunkRadius(PropKind kind) { return kind == PROP_PINE ? 0.045f : kind == PROP_BROADLEAF ? 0.05f : 0.038f; }
 
 bool PropInCell(int cellX, int cellZ, Prop *prop) {
     unsigned int a = NoiseHash(cellX, cellZ, 1), b = NoiseHash(cellX, cellZ, 2);
@@ -37,9 +44,21 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
     treeChance *= SmoothStep(TREE_LINE, TREE_LINE - 25, y); // forests thin out higher up
     if (!steep && y < TREE_LINE) {
         if (chance < treeChance) {
-            prop->kind = PROP_TREE;
-            prop->size = 7 + (TREE_MAX_HEIGHT - 7) * size;
-            prop->position.y -= TRUNK_RADIUS * prop->size; // no gap under the trunk on a slope
+            unsigned int c = NoiseHash(cellX, cellZ, 4);
+            float type = Fraction(c), age = Fraction(c >> 10);
+            if (type < 0.05f) { // fallen
+                prop->kind = PROP_LOG;
+                prop->size = 3.5f + 3.5f * size;
+                float dx = cosf(prop->turn) * prop->size / 2, dz = sinf(prop->turn) * prop->size / 2;
+                // A log doesn't tilt, so it needs level ground
+                if (fabsf(TerrainBed(x + dx, z + dz) - TerrainBed(x - dx, z - dz)) > 0.6f) return false;
+                return true;
+            }
+            // Broadleaf trees grow in the lowlands, in their own stands
+            float broad = SmoothStep(32, 10, y) * SmoothStep(-0.15f, 0.2f, Noise(x / 90 + 200, z / 90 + 200));
+            prop->kind = type < 0.09f ? PROP_DEAD : Fraction(c >> 20) < broad ? PROP_BROADLEAF : PROP_PINE;
+            prop->size = age < 0.18f ? 3 + 3 * size : 7 + (TREE_MAX_HEIGHT - 7) * size; // some are young
+            prop->position.y -= TrunkRadius(prop->kind) * prop->size; // no gap under the trunk on a slope
             return true;
         }
         if (chance > treeChance + 0.1f) return false;
@@ -57,6 +76,29 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
     return true;
 }
 
+// --- Canopy -----------------------------------------------------------------
+
+void PropsCanopy(int chunkX, int chunkZ, unsigned char *out) {
+    enum { SIDE_POINTS = CHUNK_SIZE + 1, CELLS = CHUNK_SIZE / PROP_CELL };
+    for (int i = 0; i < SIDE_POINTS * SIDE_POINTS; i++) out[i] = 0;
+    // Neighbouring cells too, so shade carries across the chunk's edges
+    for (int cz = -1; cz <= CELLS; cz++) {
+        for (int cx = -1; cx <= CELLS; cx++) {
+            Prop p;
+            if (!PropInCell(chunkX * CELLS + cx, chunkZ * CELLS + cz, &p) || !PropIsTree(p.kind)) continue;
+            float reach = p.size * (p.kind == PROP_BROADLEAF ? 0.55f : p.kind == PROP_PINE ? 0.45f : 0.12f);
+            float darkest = p.kind == PROP_DEAD ? 90 : 255;
+            float x = p.position.x - chunkX * CHUNK_SIZE, z = p.position.z - chunkZ * CHUNK_SIZE;
+            for (int pz = (int)fmaxf(ceilf(z - reach), 0); pz <= (int)floorf(z + reach) && pz < SIDE_POINTS; pz++) {
+                for (int px = (int)fmaxf(ceilf(x - reach), 0); px <= (int)floorf(x + reach) && px < SIDE_POINTS; px++) {
+                    unsigned char shade = (unsigned char)(darkest * SmoothStep(reach, reach * 0.4f, hypotf(px - x, pz - z)));
+                    if (shade > out[pz * SIDE_POINTS + px]) out[pz * SIDE_POINTS + px] = shade;
+                }
+            }
+        }
+    }
+}
+
 // --- Collision --------------------------------------------------------------
 
 static int CellAt(float v) { return (int)floorf(v / PROP_CELL); }
@@ -67,12 +109,20 @@ float PropsGround(float x, float z) {
     for (int cz = CellAt(z) - 1; cz <= CellAt(z) + 1; cz++) {
         for (int cx = CellAt(x) - 1; cx <= CellAt(x) + 1; cx++) {
             Prop p;
-            if (!PropInCell(cx, cz, &p) || p.kind != PROP_ROCK) continue;
-            float d = hypotf(x - p.position.x, z - p.position.z) / p.size;
-            if (d >= 1) continue;
-            float h = d < ROCK_SHOULDER ? Lerp(ROCK_HEIGHT, ROCK_SHOULDER_HEIGHT, d / ROCK_SHOULDER)
-                                        : Lerp(ROCK_SHOULDER_HEIGHT, 0, (d - ROCK_SHOULDER) / (1 - ROCK_SHOULDER));
-            top = fmaxf(top, p.position.y + h * p.size);
+            if (!PropInCell(cx, cz, &p)) continue;
+            float dx = x - p.position.x, dz = z - p.position.z;
+            if (p.kind == PROP_LOG) {
+                float along = dx * cosf(p.turn) + dz * sinf(p.turn), across = dz * cosf(p.turn) - dx * sinf(p.turn);
+                float r = LOG_RADIUS * p.size;
+                if (fabsf(along) < p.size / 2 && fabsf(across) < r)
+                    top = fmaxf(top, p.position.y + r * 0.7f + sqrtf(r * r - across * across));
+            } else if (p.kind == PROP_ROCK) {
+                float d = hypotf(dx, dz) / p.size;
+                if (d >= 1) continue;
+                float h = d < ROCK_SHOULDER ? Lerp(ROCK_HEIGHT, ROCK_SHOULDER_HEIGHT, d / ROCK_SHOULDER)
+                                            : Lerp(ROCK_SHOULDER_HEIGHT, 0, (d - ROCK_SHOULDER) / (1 - ROCK_SHOULDER));
+                top = fmaxf(top, p.position.y + h * p.size);
+            }
         }
     }
     return top;
@@ -83,9 +133,9 @@ Vector2 PropsPush(float x, float z, float radius) {
     for (int cz = CellAt(z) - 1; cz <= CellAt(z) + 1; cz++) {
         for (int cx = CellAt(x) - 1; cx <= CellAt(x) + 1; cx++) {
             Prop p;
-            if (!PropInCell(cx, cz, &p) || p.kind != PROP_TREE) continue;
+            if (!PropInCell(cx, cz, &p) || !PropIsTree(p.kind)) continue;
             float dx = x + push.x - p.position.x, dz = z + push.y - p.position.z;
-            float d = hypotf(dx, dz), reach = TRUNK_RADIUS * p.size + radius;
+            float d = hypotf(dx, dz), reach = TrunkRadius(p.kind) * p.size + radius;
             if (d >= reach) continue;
             if (d < 0.001f) dx = d = 0.001f; // dead centre: any way out will do
             push.x += dx / d * (reach - d);
@@ -97,7 +147,7 @@ Vector2 PropsPush(float x, float z, float radius) {
 
 // --- Drawing ----------------------------------------------------------------
 
-typedef enum { BARK, LEAF, STONE, BUSH } Surface;
+typedef enum { BARK, LEAF, STONE, BUSH, BROAD, DEADWOOD } Surface;
 
 typedef struct { float x, y, z, surface; } MeshVertex;
 typedef struct { Vector3 position; float size, turn; } Instance; // position is relative to the camera
@@ -107,11 +157,11 @@ typedef struct {
     // One set for the picture and one for shadows. Refilling a buffer the graphics
     // chip is still reading makes the whole frame wait, so they can't share.
     unsigned int vao[2], instances[2];
-    int vertexCount, count;
-    Instance queue[BATCH_MAX];
+    int vertexCount, count, capacity;
+    Instance *queue;
 } Batch;
 
-static Batch batches[PROP_KINDS];
+static Batch batches[PROP_KINDS][2]; // full detail, then simple
 static WorldShader propShader, propShadowShader;
 
 static const char *propVertexShader =
@@ -130,7 +180,7 @@ static const char *propVertexShader =
     "    vec3 v = vec3(vertex.x * c - vertex.z * s, vertex.y, vertex.x * s + vertex.z * c);\n"
     "    shape = v * place.w;\n"
     "    position = place.xyz + shape;\n"
-    "    if (vertex.w < 1.5) {\n" // wind bends trees, most at the top
+    "    if (vertex.w < 1.5 || (vertex.w > 3.5 && vertex.w < 4.5)) {\n" // wind bends trees, most at the top
     "        float bend = v.y * v.y * place.w * 0.018;\n"
     "        position.xz += bend * vec2(sin(time * 1.1 + turn) + 0.6, 0.6 * sin(time * 1.7 + turn * 3.0));\n"
     "    }\n"
@@ -151,16 +201,18 @@ static const char *propFragmentShader =
     "    vec3 normal = normalize(cross(dFdx(position), dFdy(position)));\n" // flat faces, so none are stored
     "    vec4 grain = texture(noise, (shape.xz + shape.y * vec2(0.7, 0.4)) / 3.0);\n"
     "    vec3 c = surface < 0.5 ? vec3(0.085, 0.055, 0.035)\n"
-    "           : surface > 2.5 ? mix(vec3(0.040, 0.085, 0.022), vec3(0.100, 0.115, 0.035), tint) * (0.35 + 0.65 * smoothstep(0.0, 0.8, shape.y))\n" // dark underneath
-    "           : surface < 1.5 ? mix(vec3(0.022, 0.060, 0.022), vec3(0.060, 0.095, 0.028), tint)\n"
-    "                           : mix(vec3(0.15, 0.14, 0.125), vec3(0.24, 0.22, 0.20), tint);\n"
+    "           : surface < 1.5 ? mix(vec3(0.022, 0.060, 0.022), vec3(0.060, 0.095, 0.028), tint)\n" // needles
+    "           : surface < 2.5 ? mix(vec3(0.15, 0.14, 0.125), vec3(0.24, 0.22, 0.20), tint)\n" // stone
+    "           : surface < 3.5 ? mix(vec3(0.040, 0.085, 0.022), vec3(0.100, 0.115, 0.035), tint) * (0.35 + 0.65 * smoothstep(0.0, 0.8, shape.y))\n"
+    "           : surface < 4.5 ? mix(vec3(0.060, 0.120, 0.022), vec3(0.170, 0.160, 0.035), tint * tint)\n" // broad leaves, some turning
+    "                           : vec3(0.20, 0.17, 0.135);\n" // dead wood
     "    c *= 0.45 + 1.1 * grain.g;\n"
     "    float inside = 1.0;\n"
     "    if (surface > 0.5 && surface < 1.5) {\n" // needles: rough, and dark towards the trunk
     "        normal = normalize(normal + (grain.rgb - 0.5) * 0.9);\n"
     "        inside = smoothstep(0.0, 1.6, length(shape.xz)) * 0.6 + 0.4;\n"
     "    }\n"
-    "    if (surface > 2.5) normal = normalize(normal + (grain.rgb - 0.5) * 1.4);\n"
+    "    if (surface > 2.5 && surface < 4.5) normal = normalize(normal + (grain.rgb - 0.5) * 1.4);\n" // leafy
     "    color = finish(haze(c * lightOn(normal, sunShare(position, normal)) * inside, position));\n"
     "}\n";
 
@@ -189,8 +241,84 @@ static int AddBranches(MeshVertex *v, float radius, float bottom, float top) {
     return n;
 }
 
-static int BuildTree(MeshVertex *v) {
-    int n = AddBand(v, 5, TRUNK_RADIUS, 0, TRUNK_RADIUS * 0.7f, 0.4f, BARK);
+// A tapering round beam from a to b
+static int AddLimb(MeshVertex *v, int sides, Vector3 a, Vector3 b, float radiusA, float radiusB, Surface surface) {
+    Vector3 axis = Vector3Normalize(Vector3Subtract(b, a));
+    Vector3 helper = fabsf(axis.y) < 0.9f ? (Vector3){0, 1, 0} : (Vector3){1, 0, 0};
+    Vector3 u = Vector3Normalize(Vector3CrossProduct(helper, axis)), w = Vector3CrossProduct(u, axis);
+    int n = AddBand(v, sides, radiusA, 0, radiusB, Vector3Distance(a, b), surface);
+    for (int i = 0; i < n; i++) { // turn the upright shape to point along the axis
+        Vector3 at = Vector3Add(a, Vector3Add(Vector3Scale(u, v[i].x), Vector3Add(Vector3Scale(axis, v[i].y), Vector3Scale(w, v[i].z))));
+        v[i].x = at.x, v[i].y = at.y, v[i].z = at.z;
+    }
+    return n;
+}
+
+// A rounded clump with an uneven outline
+static int AddLump(MeshVertex *v, int sides, Vector3 centre, float r, float phase, Surface surface) {
+    int n = AddBand(v, sides, r * 0.6f, -r * 0.8f, r, 0, surface);
+    n += AddBand(v + n, sides, r, 0, r * 0.75f, r * 0.65f, surface);
+    n += AddBand(v + n, sides, r * 0.75f, r * 0.65f, 0, r, surface);
+    for (int k = 0; k < n; k++) {
+        float bump = 1 + 0.16f * sinf(v[k].x / r * 6 + phase) * cosf(v[k].z / r * 7 + v[k].y / r * 4);
+        v[k].x = v[k].x * bump + centre.x;
+        v[k].y = v[k].y * bump + centre.y;
+        v[k].z = v[k].z * bump + centre.z;
+    }
+    return n;
+}
+
+static int BuildBroadleaf(MeshVertex *v) {
+    int n = AddLimb(v, 6, (Vector3){0, 0, 0}, (Vector3){0, 0.42f, 0}, 0.05f, 0.032f, BARK);
+    static const float crown[5][4] = {{0, 0.74f, 0, 0.25f}, {0.2f, 0.60f, 0.06f, 0.18f}, {-0.18f, 0.62f, 0.13f, 0.19f},
+                                      {-0.04f, 0.58f, -0.21f, 0.17f}, {0.05f, 0.88f, 0.05f, 0.14f}}; // x, y, z, radius
+    for (int i = 1; i < 4; i++) n += AddLimb(v + n, 4, (Vector3){0, 0.34f, 0}, (Vector3){crown[i][0], crown[i][1], crown[i][2]}, 0.022f, 0.008f, BARK);
+    for (int i = 0; i < 5; i++) n += AddLump(v + n, 7, (Vector3){crown[i][0], crown[i][1], crown[i][2]}, crown[i][3], (float)i, BROAD);
+    return n;
+}
+
+static int BuildDead(MeshVertex *v) {
+    int n = AddLimb(v, 5, (Vector3){0, 0, 0}, (Vector3){0.02f, 0.85f, 0}, 0.038f, 0.006f, DEADWOOD);
+    static const float branch[5][4] = {{0.36f, 0.22f, 0.62f, 0.04f}, {0.48f, -0.18f, 0.66f, 0.10f}, {0.56f, 0.04f, 0.80f, -0.19f},
+                                       {0.64f, -0.10f, 0.78f, -0.12f}, {0.30f, 0.10f, 0.40f, -0.14f}}; // from height; to x, y, z
+    for (int i = 0; i < 5; i++)
+        n += AddLimb(v + n, 4, (Vector3){0.01f, branch[i][0], 0}, (Vector3){branch[i][1], branch[i][2], branch[i][3]}, 0.014f, 0.003f, DEADWOOD);
+    return n;
+}
+
+static int BuildLog(MeshVertex *v) { // lies along x; PropsGround uses the same outline
+    Vector3 a = {-0.5f, LOG_RADIUS * 0.7f, 0}, b = {0.5f, LOG_RADIUS * 0.7f, 0};
+    int n = AddLimb(v, 7, a, b, LOG_RADIUS, LOG_RADIUS, BARK);
+    n += AddLimb(v + n, 7, b, (Vector3){0.501f, b.y, 0}, LOG_RADIUS, 0, DEADWOOD); // cut ends
+    n += AddLimb(v + n, 7, a, (Vector3){-0.501f, a.y, 0}, LOG_RADIUS, 0, DEADWOOD);
+    n += AddLimb(v + n, 4, (Vector3){0.1f, a.y, 0}, (Vector3){0.2f, a.y + 0.09f, 0.11f}, 0.02f, 0.008f, BARK); // a stub of branch
+    return n;
+}
+
+// Far away, a tree is a few pixels wide and only its outline matters
+static int BuildSimple(MeshVertex *v, PropKind kind) {
+    switch (kind) {
+        case PROP_PINE: return AddBand(v, 5, 0.25f, 0.16f, 0, 1, LEAF);
+        case PROP_BROADLEAF: {
+            int n = AddLimb(v, 3, (Vector3){0, 0, 0}, (Vector3){0, 0.5f, 0}, 0.04f, 0.03f, BARK);
+            n += AddBand(v + n, 6, 0, 0.40f, 0.34f, 0.67f, BROAD);
+            return n + AddBand(v + n, 6, 0.34f, 0.67f, 0, 0.98f, BROAD);
+        }
+        case PROP_DEAD: return AddLimb(v, 3, (Vector3){0, 0, 0}, (Vector3){0, 0.85f, 0}, 0.038f, 0.006f, DEADWOOD);
+        case PROP_LOG: return AddLimb(v, 4, (Vector3){-0.5f, LOG_RADIUS, 0}, (Vector3){0.5f, LOG_RADIUS, 0}, LOG_RADIUS, LOG_RADIUS, BARK);
+        case PROP_ROCK: {
+            int n = AddBand(v, 5, 0.9f, -1, 1, 0, STONE);
+            return n + AddBand(v + n, 5, 1, 0, 0, ROCK_HEIGHT, STONE);
+        }
+        default: {
+            int n = AddBand(v, 5, 0.9f, 0, 0.9f, 0.45f, BUSH);
+            return n + AddBand(v + n, 5, 0.9f, 0.45f, 0, 1.1f, BUSH);
+        }
+    }
+}
+
+static int BuildPine(MeshVertex *v) {
+    int n = AddBand(v, 5, 0.045f, 0, 0.032f, 0.4f, BARK);
     for (int i = 0; i < 6; i++) { // six layers, narrower towards the top
         float up = i / 6.0f;
         n += AddBranches(v + n, 0.25f * (1 - up) + 0.03f, 0.24f + 0.66f * up, 0.24f + 0.66f * up + 0.24f - 0.10f * up);
@@ -210,33 +338,29 @@ static int BuildRock(MeshVertex *v) {
 static int BuildBush(MeshVertex *v) {
     static const float lumps[4][4] = {{0, 0.35f, 0, 0.65f}, {0.5f, 0.25f, 0.15f, 0.48f}, {-0.35f, 0.25f, 0.42f, 0.5f}, {-0.2f, 0.22f, -0.5f, 0.46f}};
     int n = 0;
-    for (int i = 0; i < 4; i++) { // x, y, z, radius
-        float r = lumps[i][3];
-        int first = n;
-        n += AddBand(v + n, 8, r * 0.6f, -r * 0.8f, r, 0, BUSH);
-        n += AddBand(v + n, 8, r, 0, r * 0.75f, r * 0.65f, BUSH);
-        n += AddBand(v + n, 8, r * 0.75f, r * 0.65f, 0, r, BUSH);
-        for (int k = first; k < n; k++) {
-            float bump = 1 + 0.16f * sinf(v[k].x * 9 + i) * cosf(v[k].z * 11 + v[k].y * 7);
-            v[k].x = v[k].x * bump + lumps[i][0];
-            v[k].y = v[k].y * bump + lumps[i][1];
-            v[k].z = v[k].z * bump + lumps[i][2];
-        }
-    }
+    for (int i = 0; i < 4; i++) n += AddLump(v + n, 8, (Vector3){lumps[i][0], lumps[i][1], lumps[i][2]}, lumps[i][3], (float)i, BUSH);
     return n;
+}
+
+static int BuildShape(MeshVertex *v, PropKind kind, bool simple) {
+    static int (*const build[PROP_KINDS])(MeshVertex *) = {BuildPine, BuildBroadleaf, BuildDead, BuildLog, BuildRock, BuildBush};
+    return simple ? BuildSimple(v, kind) : build[kind](v);
 }
 
 void PropsLoad(void) {
     propShader = WorldShaderLoad("prop", propVertexShader, propFragmentShader);
     propShadowShader = WorldShaderLoad("prop shadow", propVertexShader, SHADOW_FRAGMENT);
 
-    for (int kind = 0; kind < PROP_KINDS; kind++) {
-        Batch *batch = &batches[kind];
+    for (int i = 0; i < PROP_KINDS * 2; i++) {
+        PropKind kind = i / 2;
+        bool simple = i % 2;
+        Batch *batch = &batches[kind][simple];
         MeshVertex vertices[MESH_MAX];
-        batch->vertexCount = kind == PROP_TREE   ? BuildTree(vertices)
-                             : kind == PROP_ROCK ? BuildRock(vertices)
-                                                 : BuildBush(vertices);
+        batch->vertexCount = BuildShape(vertices, kind, simple);
         batch->count = 0;
+        batch->capacity = simple ? FAR_MAX : NEAR_MAX;
+        int bytes = batch->capacity * (int)sizeof(Instance);
+        batch->queue = MemAlloc(bytes);
         batch->mesh = rlLoadVertexBuffer(vertices, batch->vertexCount * (int)sizeof(MeshVertex), false);
         for (int pass = 0; pass < 2; pass++) {
             batch->vao[pass] = rlLoadVertexArray();
@@ -244,12 +368,12 @@ void PropsLoad(void) {
             rlEnableVertexBuffer(batch->mesh);
             rlSetVertexAttribute(0, 4, RL_FLOAT, false, sizeof(MeshVertex), 0);
             rlEnableVertexAttribute(0);
-            batch->instances[pass] = rlLoadVertexBuffer(NULL, sizeof batch->queue, true);
+            batch->instances[pass] = rlLoadVertexBuffer(NULL, bytes, true);
             rlSetVertexAttribute(1, 4, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, position)); // and size
             rlSetVertexAttribute(2, 1, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, turn));
-            for (int i = 1; i <= 2; i++) {
-                rlEnableVertexAttribute(i);
-                rlSetVertexAttributeDivisor(i, 1); // one per prop, not per vertex
+            for (int a = 1; a <= 2; a++) {
+                rlEnableVertexAttribute(a);
+                rlSetVertexAttributeDivisor(a, 1); // one per prop, not per vertex
             }
         }
         rlDisableVertexArray();
@@ -258,16 +382,19 @@ void PropsLoad(void) {
 
 void PropsQueue(const Prop *props, int count, Vector3 eye) {
     for (int i = 0; i < count; i++) {
-        Batch *batch = &batches[props[i].kind];
-        if (batch->count == BATCH_MAX) continue;
-        batch->queue[batch->count++] = (Instance){Vector3Subtract(props[i].position, eye), props[i].size, props[i].turn};
+        Vector3 at = Vector3Subtract(props[i].position, eye);
+        float distance = at.x * at.x + at.z * at.z; // squared
+        PropKind kind = props[i].kind;
+        if ((kind == PROP_BUSH || kind == PROP_LOG) && distance > SMALL_RANGE * SMALL_RANGE) continue;
+        Batch *batch = &batches[kind][distance > DETAIL_RANGE * DETAIL_RANGE];
+        if (batch->count < batch->capacity) batch->queue[batch->count++] = (Instance){at, props[i].size, props[i].turn};
     }
 }
 
 void PropsDraw(Matrix mvp, bool shadow) {
     WorldShaderUse(shadow ? &propShadowShader : &propShader, mvp);
-    for (int kind = 0; kind < PROP_KINDS; kind++) {
-        Batch *batch = &batches[kind];
+    for (int i = 0; i < PROP_KINDS * 2; i++) {
+        Batch *batch = &batches[i / 2][i % 2];
         if (batch->count == 0) continue;
         rlUpdateVertexBuffer(batch->instances[shadow], batch->queue, batch->count * (int)sizeof(Instance), 0);
         rlEnableVertexArray(batch->vao[shadow]);
@@ -277,12 +404,14 @@ void PropsDraw(Matrix mvp, bool shadow) {
 }
 
 void PropsUnload(void) {
-    for (int kind = 0; kind < PROP_KINDS; kind++) {
+    for (int i = 0; i < PROP_KINDS * 2; i++) {
+        Batch *batch = &batches[i / 2][i % 2];
         for (int pass = 0; pass < 2; pass++) {
-            rlUnloadVertexArray(batches[kind].vao[pass]);
-            rlUnloadVertexBuffer(batches[kind].instances[pass]);
+            rlUnloadVertexArray(batch->vao[pass]);
+            rlUnloadVertexBuffer(batch->instances[pass]);
         }
-        rlUnloadVertexBuffer(batches[kind].mesh);
+        rlUnloadVertexBuffer(batch->mesh);
+        MemFree(batch->queue);
     }
     UnloadShader(propShader.shader);
     UnloadShader(propShadowShader.shader);
