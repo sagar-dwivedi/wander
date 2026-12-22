@@ -26,11 +26,14 @@ static float Corner(int ix, int iz, float dx, float dz) {
 
 static float Smooth(float t) { return t * t * t * (t * (t * 6 - 15) + 10); }
 
-float Noise(float x, float z) {
+static float Blend(float x, float z, int mask) {
     float fx = floorf(x), fz = floorf(z);
-    int ix = (int)fx, iz = (int)fz;
+    int ix = (int)fx, iz = (int)fz, x0 = ix & mask, x1 = (ix + 1) & mask, z0 = iz & mask, z1 = (iz + 1) & mask;
     float dx = x - fx, dz = z - fz, u = Smooth(dx);
-    float near = Lerp(Corner(ix, iz, dx, dz), Corner(ix + 1, iz, dx - 1, dz), u);
-    float far = Lerp(Corner(ix, iz + 1, dx, dz - 1), Corner(ix + 1, iz + 1, dx - 1, dz - 1), u);
+    float near = Lerp(Corner(x0, z0, dx, dz), Corner(x1, z0, dx - 1, dz), u);
+    float far = Lerp(Corner(x0, z1, dx, dz - 1), Corner(x1, z1, dx - 1, dz - 1), u);
     return Lerp(near, far, Smooth(dz));
 }
+
+float Noise(float x, float z) { return Blend(x, z, -1); }
+float NoiseRepeating(float x, float z, int period) { return Blend(x, z, period - 1); }

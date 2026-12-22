@@ -3,6 +3,7 @@
 #include "../src/terrain.c"
 #include "../src/noise.c"
 #include "../src/props.c"
+#include "../src/shading.c"
 #include "../src/player.c"
 #include <assert.h>
 #include <stdio.h>

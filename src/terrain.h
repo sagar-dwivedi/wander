@@ -13,8 +13,8 @@ float TerrainBed(float x, float z);    // same, but the lake bed under water
 
 void TerrainLoad(Vector3 eye);   // needs an open window; call after TerrainSeed
 void TerrainUpdate(Vector3 eye); // call every frame; builds land as the eye moves
-// Call inside BeginMode3D. Distant ground fades into the sky colour. Returns chunks drawn.
-int TerrainDraw(Vector3 eye, Color sky);
+// Call inside BeginMode3D. Draws the land, everything on it and the sky. Returns chunks drawn.
+int TerrainDraw(Vector3 eye);
 void TerrainUnload(void);
 
 #endif

@@ -25,7 +25,7 @@ Vector2 PropsPush(float x, float z, float radius);       // moves a circle out o
 
 void PropsLoad(void); // needs an open window
 void PropsQueue(const Prop *props, int count, Vector3 eye);
-void PropsDraw(Matrix viewProjection, Vector3 sky); // draws everything queued, then empties the queue
+void PropsDraw(Matrix mvp, bool shadow); // draws everything queued, then empties the queue
 void PropsUnload(void);
 
 #endif

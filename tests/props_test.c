@@ -2,6 +2,7 @@
 #undef NDEBUG
 #include "../src/noise.c"
 #include "../src/props.c"
+#include "../src/shading.c"
 #include "../src/terrain.c"
 #include <assert.h>
 #include <stdio.h>

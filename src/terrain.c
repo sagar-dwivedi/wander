@@ -38,8 +38,8 @@ typedef struct { int x, z; } Offset;
 static Offset nearby[GRID * GRID]; // every chunk in view, nearest first
 static int nearbyCount;
 static unsigned int sharedIndices; // every chunk has the same triangles
-static Shader shader;
-static int mvpLoc, originLoc, skyLoc;
+static WorldShader landShader, landShadowShader;
+static int landOrigin, landShadowOrigin;
 
 // --- Heights ----------------------------------------------------------------
 
@@ -99,19 +99,42 @@ static const char *fragmentShader =
     "in vec2 normalXZ;\n"
     "out vec4 color;\n"
     SHADE_GLSL
+    "vec3 water(vec2 waves, float ripple, float sun) {\n"
+    "    vec3 normal = normalize(vec3(waves.x, 1.0, waves.y));\n"
+    "    vec3 view = normalize(position), bounce = reflect(view, normal);\n"
+    "    bounce.y = abs(bounce.y);\n"
+    "    vec3 light = lightOn(vec3(0.0, 1.0, 0.0), sun);\n"
+    "    vec3 clear = exp(land / max(-view.y, 0.25) * vec3(0.45, 0.18, 0.14));\n" // red fades first with depth
+    "    vec3 body = mix(vec3(0.012, 0.050, 0.060), vec3(0.34, 0.28, 0.18), clear) * light;\n"
+    "    float shine = 0.02 + 0.98 * pow(1.0 - max(dot(-view, normal), 0.0), 5.0);\n"
+    "    vec3 c = mix(body, skyColor(bounce), shine);\n"
+    "    c += SUNLIGHT * sun * pow(max(dot(bounce, SUN), 0.0), 300.0) * 5.0;\n" // glitter
+    "    float foam = smoothstep(0.22, 0.0, -land + (ripple - 0.5) * 0.3 + 0.07 * sin(time * 1.2 + ripple * 9.0));\n"
+    "    return mix(c, vec3(0.75) * light, foam * 0.6);\n"
+    "}\n"
     "void main() {\n"
-    "    float h = land;\n"
+    "    vec2 world = position.xz + eye;\n"
+    "    vec4 fine = texture(noise, world / 4.0), mid = texture(noise, world / 32.0), wide = texture(noise, world / 256.0);\n"
+    "    vec4 waveA = texture(noise, world / 32.0 + time * vec2(0.010, 0.014)), waveB = texture(noise, world / 8.0 - time * vec2(0.030, 0.017));\n"
     "    vec3 normal = normalize(vec3(normalXZ.x, sqrt(max(1.0 - dot(normalXZ, normalXZ), 0.0)), normalXZ.y));\n"
-    "    vec3 rock = vec3(0.47, 0.44, 0.40);\n"
-    "    vec3 c = mix(vec3(0.84, 0.77, 0.55), vec3(0.35, 0.57, 0.26), smoothstep(1.0, 3.0, h));\n" // sand to grass
-    "    c = mix(c, rock, smoothstep(17.0, 23.0, h));\n"
-    "    c = mix(c, vec3(0.94, 0.96, 0.97), smoothstep(30.0, 34.0, h));\n" // snow
-    "    c = mix(rock, c, smoothstep(0.70, 0.82, normal.y));\n"            // steep ground is bare rock
-    "    if (h < 0.0) {\n"
-    "        c = mix(vec3(0.25, 0.58, 0.72), vec3(0.10, 0.30, 0.52), smoothstep(0.0, 14.0, -h));\n" // deeper is darker
-    "        normal = vec3(0.0, 1.0, 0.0);\n"
+    "    float sun = sunShare(position, normal);\n"
+    "    if (land < 0.0) {\n"
+    "        vec2 waves = (waveA.ba + waveB.ba - 1.0) * 0.22;\n"
+    "        color = finish(haze(water(waves, waveB.r, sun), position));\n"
+    "        return;\n"
     "    }\n"
-    "    color = vec4(shade(c, normal, position), 1.0);\n"
+    "    float h = land + (mid.r - 0.5) * 5.0 * smoothstep(1.0, 8.0, land);\n" // ragged edges between kinds of ground
+    "    float rocky = 1.0 - smoothstep(0.70, 0.82, normal.y + (mid.g - 0.5) * 0.25);\n"
+    "    rocky = max(rocky, smoothstep(17.0, 23.0, h));\n"
+    "    float snowy = smoothstep(30.0, 34.0, h) * smoothstep(0.60, 0.75, normal.y);\n"
+    "    vec3 grass = mix(vec3(0.045, 0.090, 0.020), vec3(0.135, 0.150, 0.045), smoothstep(0.3, 0.75, wide.r * 0.6 + mid.g * 0.4));\n"
+    "    vec3 c = mix(vec3(0.44, 0.35, 0.21), grass, smoothstep(1.0, 3.0, h + (fine.r - 0.5) * 1.5));\n"
+    "    c = mix(c, mix(vec3(0.13, 0.115, 0.10), vec3(0.23, 0.21, 0.185), mid.r), rocky);\n"
+    "    c *= 0.55 + 0.9 * fine.g;\n"
+    "    c *= mix(0.45, 1.0, smoothstep(0.0, 0.7, land));\n" // wet sand is darker
+    "    c = mix(c, vec3(0.80, 0.84, 0.90), snowy);\n"
+    "    normal = normalize(normal + vec3(fine.b - 0.5, 0.0, fine.a - 0.5) * mix(mix(0.5, 1.1, rocky), 0.25, snowy));\n"
+    "    color = finish(haze(c * lightOn(normal, sun), position));\n"
     "}\n";
 
 // --- Visibility -------------------------------------------------------------
@@ -227,13 +250,11 @@ static void BuildNearby(Vector3 eye, double seconds) {
 
 void TerrainLoad(Vector3 eye) {
     double start = GetTime();
-    shader = LoadShaderFromMemory(vertexShader, fragmentShader);
-    mvpLoc = GetShaderLocation(shader, "mvp");
-    originLoc = GetShaderLocation(shader, "origin");
-    skyLoc = GetShaderLocation(shader, "sky");
-    // If either shader has an error, raylib swaps in its own, which lacks these
-    if (mvpLoc < 0 || originLoc < 0 || skyLoc < 0)
-        TraceLog(LOG_FATAL, "TERRAIN: a shader did not compile, see the warnings above"); // exits
+    ShadingLoad();
+    landShader = WorldShaderLoad("land", vertexShader, fragmentShader);
+    landShadowShader = WorldShaderLoad("land shadow", vertexShader, SHADOW_FRAGMENT);
+    landOrigin = GetShaderLocation(landShader.shader, "origin");
+    landShadowOrigin = GetShaderLocation(landShadowShader.shader, "origin");
     sharedIndices = LoadIndices();
     PropsLoad();
 
@@ -250,20 +271,13 @@ void TerrainLoad(Vector3 eye) {
 // ponytail: builds on the main thread, at 0.14 ms a chunk. Move to threads if chunks get much slower.
 void TerrainUpdate(Vector3 eye) { BuildNearby(eye, BUILD_SECONDS); }
 
+// Draws the chunks, trees and rocks that a view can see. Returns the number of chunks.
 // Uses rlgl rather than DrawMesh, which re-sends the shader, material and
 // matrices for every mesh. Here they are set once, then each chunk only needs its origin.
-int TerrainDraw(Vector3 eye, Color sky) {
-    // Draw relative to the camera: far from the origin, large coordinates would make the land shake
-    Matrix look = rlGetMatrixModelview();
-    look.m12 = look.m13 = look.m14 = 0;
-    Matrix mvp = MatrixMultiply(look, rlGetMatrixProjection());
+static int DrawVisible(Matrix mvp, Vector3 eye, bool shadow) {
     Frustum view = FrustumFromMatrix(mvp);
-    Vector3 skyColor = {sky.r / 255.0f, sky.g / 255.0f, sky.b / 255.0f};
-
-    rlDrawRenderBatchActive(); // anything raylib has queued goes first
-    rlEnableShader(shader.id);
-    rlSetUniformMatrix(mvpLoc, mvp);
-    rlSetUniform(skyLoc, &skyColor, RL_SHADER_UNIFORM_VEC3, 1);
+    WorldShaderUse(shadow ? &landShadowShader : &landShader, mvp);
+    int originLoc = shadow ? landShadowOrigin : landOrigin;
 
     int drawn = 0;
     for (int i = 0; i < GRID * GRID; i++) {
@@ -283,7 +297,22 @@ int TerrainDraw(Vector3 eye, Color sky) {
         rlDrawVertexArrayElements(0, INDEX_COUNT, 0);
         drawn++;
     }
-    PropsDraw(mvp, skyColor);
+    PropsDraw(mvp, shadow);
+    return drawn;
+}
+
+int TerrainDraw(Vector3 eye) {
+    // Draw relative to the camera: far from the origin, large coordinates would make the land shake
+    Matrix look = rlGetMatrixModelview();
+    look.m12 = look.m13 = look.m14 = 0;
+    Matrix mvp = MatrixMultiply(look, rlGetMatrixProjection());
+
+    rlDrawRenderBatchActive(); // anything raylib has queued goes first
+    ShadingFrame(eye);
+    DrawVisible(ShadowBegin(), eye, true);
+    ShadowEnd();
+    int drawn = DrawVisible(mvp, eye, false);
+    SkyDraw(mvp); // last, so it only fills what nothing else covered
     rlDisableVertexArray();
     rlDisableShader();
     return drawn;
@@ -299,5 +328,7 @@ void TerrainUnload(void) {
     }
     PropsUnload();
     rlUnloadVertexBuffer(sharedIndices);
-    UnloadShader(shader);
+    UnloadShader(landShader.shader);
+    UnloadShader(landShadowShader.shader);
+    ShadingUnload();
 }

@@ -3,6 +3,7 @@
 #include "../src/terrain.c" // the .c file, so chunk loading can be checked from inside
 #include "../src/noise.c"
 #include "../src/props.c"
+#include "../src/shading.c"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -140,7 +141,7 @@ static void TestLoading(void) {
     Camera3D camera = {.position = eye, .target = {eye.x + 10, 57, eye.z}, .up = {0, 1, 0}, .fovy = 60};
     BeginDrawing();
     BeginMode3D(camera);
-    int drawn = TerrainDraw(eye, SKYBLUE);
+    int drawn = TerrainDraw(eye);
     EndMode3D();
     EndDrawing();
     assert(drawn > 50 && drawn < nearbyCount / 2); // what's ahead, not what's behind

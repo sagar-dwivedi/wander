@@ -39,9 +39,9 @@ int main(void) {
         TerrainUpdate(eye);
 
         BeginDrawing();
-        ClearBackground(SKYBLUE);
+        ClearBackground(BLACK);
         BeginMode3D(player.camera);
-        int drawn = TerrainDraw(eye, SKYBLUE);
+        int drawn = TerrainDraw(eye);
         EndMode3D();
         DrawText(player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, Esc quit"
                                : "Walking: WASD move, Shift run, Space jump, F fly, Esc quit", 10, 10, 20, BLACK);

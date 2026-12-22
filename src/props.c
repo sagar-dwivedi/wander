@@ -12,7 +12,7 @@
 #define ROCK_HEIGHT 0.75f
 #define ROCK_SUNK 0.15f
 #define BATCH_MAX 16384 // of each kind on screen
-#define MESH_MAX 256    // vertices
+#define MESH_MAX 600    // vertices
 
 // --- Placement --------------------------------------------------------------
 
@@ -102,14 +102,16 @@ typedef struct { float x, y, z, surface; } MeshVertex;
 typedef struct { Vector3 position; float size, turn; } Instance; // position is relative to the camera
 
 typedef struct {
-    unsigned int vao, mesh, instances;
+    unsigned int mesh;
+    // One set for the picture and one for shadows. Refilling a buffer the graphics
+    // chip is still reading makes the whole frame wait, so they can't share.
+    unsigned int vao[2], instances[2];
     int vertexCount, count;
     Instance queue[BATCH_MAX];
 } Batch;
 
 static Batch batches[PROP_KINDS];
-static Shader propShader;
-static int propMvpLoc, propSkyLoc;
+static WorldShader propShader, propShadowShader;
 
 static const char *propVertexShader =
     "#version 330\n"
@@ -117,26 +119,46 @@ static const char *propVertexShader =
     "layout(location = 1) in vec4 place;\n"
     "layout(location = 2) in float turn;\n"
     "uniform mat4 mvp;\n"
+    "uniform float time;\n"
     "out vec3 position;\n"
-    "flat out vec3 paint;\n"
+    "out vec3 shape;\n" // position on the prop itself, so its texture moves with it
+    "flat out float surface;\n"
+    "flat out float tint;\n"
     "void main() {\n"
     "    float s = sin(turn), c = cos(turn);\n"
     "    vec3 v = vec3(vertex.x * c - vertex.z * s, vertex.y, vertex.x * s + vertex.z * c);\n"
-    "    position = place.xyz + v * place.w;\n"
-    "    paint = vertex.w < 0.5 ? vec3(0.36, 0.26, 0.18) : vertex.w < 1.5 ? vec3(0.20, 0.42, 0.22) : vec3(0.50, 0.48, 0.45);\n"
-    "    paint *= 0.85 + 0.3 * fract(turn * 7.3);\n" // no two quite the same shade
+    "    shape = v * place.w;\n"
+    "    position = place.xyz + shape;\n"
+    "    if (vertex.w < 1.5) {\n" // wind bends trees, most at the top
+    "        float bend = v.y * v.y * place.w * 0.018;\n"
+    "        position.xz += bend * vec2(sin(time * 1.1 + turn) + 0.6, 0.6 * sin(time * 1.7 + turn * 3.0));\n"
+    "    }\n"
+    "    surface = vertex.w;\n"
+    "    tint = fract(turn * 7.3);\n" // no two quite the same shade
     "    gl_Position = mvp * vec4(position, 1.0);\n"
     "}\n";
 
 static const char *propFragmentShader =
     "#version 330\n"
     "in vec3 position;\n"
-    "flat in vec3 paint;\n"
+    "in vec3 shape;\n"
+    "flat in float surface;\n"
+    "flat in float tint;\n"
     "out vec4 color;\n"
     SHADE_GLSL
     "void main() {\n"
     "    vec3 normal = normalize(cross(dFdx(position), dFdy(position)));\n" // flat faces, so none are stored
-    "    color = vec4(shade(paint, normal, position), 1.0);\n"
+    "    vec4 grain = texture(noise, (shape.xz + shape.y * vec2(0.7, 0.4)) / 3.0);\n"
+    "    vec3 c = surface < 0.5 ? vec3(0.085, 0.055, 0.035)\n"
+    "           : surface < 1.5 ? mix(vec3(0.022, 0.060, 0.022), vec3(0.060, 0.095, 0.028), tint)\n"
+    "                           : mix(vec3(0.15, 0.14, 0.125), vec3(0.24, 0.22, 0.20), tint);\n"
+    "    c *= 0.45 + 1.1 * grain.g;\n"
+    "    float inside = 1.0;\n"
+    "    if (surface > 0.5 && surface < 1.5) {\n" // needles: rough, and dark towards the trunk
+    "        normal = normalize(normal + (grain.rgb - 0.5) * 0.9);\n"
+    "        inside = smoothstep(0.0, 1.6, length(shape.xz)) * 0.6 + 0.4;\n"
+    "    }\n"
+    "    color = finish(haze(c * lightOn(normal, sunShare(position, normal)) * inside, position));\n"
     "}\n";
 
 // Adds a band of the shape made by spinning a line around the y axis. The outside is on
@@ -153,12 +175,22 @@ static int AddBand(MeshVertex *out, int sides, float radius0, float y0, float ra
     return n;
 }
 
+// A star shape instead of a circle, so the edge of each layer looks like branches
+static int AddBranches(MeshVertex *v, float radius, float bottom, float top) {
+    int n = AddBand(v, 14, 0, bottom + 0.05f, radius, bottom, LEAF); // underside
+    n += AddBand(v + n, 14, radius, bottom, 0, top, LEAF);
+    for (int i = 0; i < n; i++) {
+        int point = (int)roundf(atan2f(v[i].z, v[i].x) * 7 / PI);
+        if (point & 1) v[i].x *= 0.62f, v[i].z *= 0.62f, v[i].y += 0.02f * (v[i].y == bottom);
+    }
+    return n;
+}
+
 static int BuildTree(MeshVertex *v) {
     int n = AddBand(v, 5, TRUNK_RADIUS, 0, TRUNK_RADIUS * 0.7f, 0.4f, BARK);
-    static const float cones[3][3] = {{0.24f, 0.27f, 0.62f}, {0.19f, 0.47f, 0.82f}, {0.13f, 0.68f, 1}}; // radius, bottom, top
-    for (int i = 0; i < 3; i++) {
-        n += AddBand(v + n, 7, 0, cones[i][1] + 0.03f, cones[i][0], cones[i][1], LEAF); // underside
-        n += AddBand(v + n, 7, cones[i][0], cones[i][1], 0, cones[i][2], LEAF);
+    for (int i = 0; i < 6; i++) { // six layers, narrower towards the top
+        float up = i / 6.0f;
+        n += AddBranches(v + n, 0.25f * (1 - up) + 0.03f, 0.24f + 0.66f * up, 0.24f + 0.66f * up + 0.24f - 0.10f * up);
     }
     return n;
 }
@@ -172,28 +204,28 @@ static int BuildRock(MeshVertex *v) {
 }
 
 void PropsLoad(void) {
-    propShader = LoadShaderFromMemory(propVertexShader, propFragmentShader);
-    propMvpLoc = GetShaderLocation(propShader, "mvp");
-    propSkyLoc = GetShaderLocation(propShader, "sky");
-    if (propMvpLoc < 0 || propSkyLoc < 0 || GetShaderLocationAttrib(propShader, "turn") < 0)
-        TraceLog(LOG_FATAL, "PROPS: a shader did not compile, see the warnings above"); // exits
+    propShader = WorldShaderLoad("prop", propVertexShader, propFragmentShader);
+    propShadowShader = WorldShaderLoad("prop shadow", propVertexShader, SHADOW_FRAGMENT);
 
     for (int kind = 0; kind < PROP_KINDS; kind++) {
         Batch *batch = &batches[kind];
         MeshVertex vertices[MESH_MAX];
         batch->vertexCount = kind == PROP_TREE ? BuildTree(vertices) : BuildRock(vertices);
         batch->count = 0;
-        batch->vao = rlLoadVertexArray();
-        rlEnableVertexArray(batch->vao);
         batch->mesh = rlLoadVertexBuffer(vertices, batch->vertexCount * (int)sizeof(MeshVertex), false);
-        rlSetVertexAttribute(0, 4, RL_FLOAT, false, sizeof(MeshVertex), 0);
-        rlEnableVertexAttribute(0);
-        batch->instances = rlLoadVertexBuffer(NULL, sizeof batch->queue, true);
-        rlSetVertexAttribute(1, 4, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, position)); // and size
-        rlSetVertexAttribute(2, 1, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, turn));
-        for (int i = 1; i <= 2; i++) {
-            rlEnableVertexAttribute(i);
-            rlSetVertexAttributeDivisor(i, 1); // one per prop, not per vertex
+        for (int pass = 0; pass < 2; pass++) {
+            batch->vao[pass] = rlLoadVertexArray();
+            rlEnableVertexArray(batch->vao[pass]);
+            rlEnableVertexBuffer(batch->mesh);
+            rlSetVertexAttribute(0, 4, RL_FLOAT, false, sizeof(MeshVertex), 0);
+            rlEnableVertexAttribute(0);
+            batch->instances[pass] = rlLoadVertexBuffer(NULL, sizeof batch->queue, true);
+            rlSetVertexAttribute(1, 4, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, position)); // and size
+            rlSetVertexAttribute(2, 1, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, turn));
+            for (int i = 1; i <= 2; i++) {
+                rlEnableVertexAttribute(i);
+                rlSetVertexAttributeDivisor(i, 1); // one per prop, not per vertex
+            }
         }
         rlDisableVertexArray();
     }
@@ -207,15 +239,13 @@ void PropsQueue(const Prop *props, int count, Vector3 eye) {
     }
 }
 
-void PropsDraw(Matrix viewProjection, Vector3 sky) {
-    rlEnableShader(propShader.id);
-    rlSetUniformMatrix(propMvpLoc, viewProjection);
-    rlSetUniform(propSkyLoc, &sky, RL_SHADER_UNIFORM_VEC3, 1);
+void PropsDraw(Matrix mvp, bool shadow) {
+    WorldShaderUse(shadow ? &propShadowShader : &propShader, mvp);
     for (int kind = 0; kind < PROP_KINDS; kind++) {
         Batch *batch = &batches[kind];
         if (batch->count == 0) continue;
-        rlUpdateVertexBuffer(batch->instances, batch->queue, batch->count * (int)sizeof(Instance), 0);
-        rlEnableVertexArray(batch->vao);
+        rlUpdateVertexBuffer(batch->instances[shadow], batch->queue, batch->count * (int)sizeof(Instance), 0);
+        rlEnableVertexArray(batch->vao[shadow]);
         rlDrawVertexArrayInstanced(0, batch->vertexCount, batch->count);
         batch->count = 0;
     }
@@ -223,9 +253,12 @@ void PropsDraw(Matrix viewProjection, Vector3 sky) {
 
 void PropsUnload(void) {
     for (int kind = 0; kind < PROP_KINDS; kind++) {
-        rlUnloadVertexArray(batches[kind].vao);
+        for (int pass = 0; pass < 2; pass++) {
+            rlUnloadVertexArray(batches[kind].vao[pass]);
+            rlUnloadVertexBuffer(batches[kind].instances[pass]);
+        }
         rlUnloadVertexBuffer(batches[kind].mesh);
-        rlUnloadVertexBuffer(batches[kind].instances);
     }
-    UnloadShader(propShader);
+    UnloadShader(propShader.shader);
+    UnloadShader(propShadowShader.shader);
 }

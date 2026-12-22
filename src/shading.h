@@ -1,19 +1,78 @@
 #ifndef SHADING_H
 #define SHADING_H
 
+#include "raylib.h"
 #include "terrain.h"
 
-#define STRING(x) #x
-#define TO_STRING(x) STRING(x)
+// Light, shadow, sky and haze, shared by everything in the world.
+// Shaders work in positions relative to the camera, and in linear light until finish().
 
-// GLSL shared by everything in the world: sunlight, then haze by distance.
-// "position" is relative to the camera. 0.5% of the land shows through at VIEW_DISTANCE.
+#define STRING(...) #__VA_ARGS__
+#define TO_STRING(...) STRING(__VA_ARGS__)
+#define SUN_DIRECTION 0.600, 0.540, 0.590 // length 1
+#define SHADOW_RANGE 120 // units around the camera that have shadows
+
+typedef struct {
+    Shader shader;
+    int mvp, sunMvp, eye, time, noise, shadowMap;
+} WorldShader;
+
+void ShadingLoad(void); // needs an open window
+void ShadingUnload(void);
+WorldShader WorldShaderLoad(const char *name, const char *vertex, const char *fragment); // exits on an error
+
+void ShadingFrame(Vector3 eye);                         // call once, before drawing a frame
+void WorldShaderUse(const WorldShader *s, Matrix mvp);
+Matrix ShadowBegin(void);                               // what's drawn until ShadowEnd casts shadows
+void ShadowEnd(void);
+void SkyDraw(Matrix mvp);                               // fills whatever is still empty
+
+// Fragment shader for casting shadows: only depth matters
+#define SHADOW_FRAGMENT "#version 330\nvoid main() {}\n"
+
 #define SHADE_GLSL \
-    "uniform vec3 sky;\n" \
-    "vec3 shade(vec3 c, vec3 normal, vec3 position) {\n" \
-    "    float light = 0.4 + 0.6 * max(dot(normal, vec3(0.48, 0.72, 0.50)), 0.0);\n" \
+    "uniform mat4 sunMvp;\n" \
+    "uniform vec2 eye;\n"            /* world x and z of the camera, wrapped every 4096 units */ \
+    "uniform float time;\n" \
+    "uniform sampler2D noise;\n"     /* r, g: two patterns; b, a: slope of r */ \
+    "uniform sampler2D shadowMap;\n" \
+    "const vec3 SUN = vec3(" TO_STRING(SUN_DIRECTION) ");\n" \
+    "const vec3 SUNLIGHT = vec3(3.0, 2.6, 2.05);\n" \
+    "\n" \
+    "vec3 skyColor(vec3 dir) {\n" \
+    "    vec3 c = mix(vec3(0.10, 0.26, 0.58), vec3(0.55, 0.68, 0.82), exp(-3.5 * max(dir.y, 0.0)));\n" \
+    "    return c + vec3(0.50, 0.36, 0.20) * pow(max(dot(dir, SUN), 0.0), 12.0);\n" /* glow around the sun */ \
+    "}\n" \
+    "vec3 skyLight(vec3 normal) {\n" /* light from the sky above and bounced off the ground below */ \
+    "    return mix(vec3(0.16, 0.14, 0.09), vec3(0.34, 0.45, 0.62), normal.y * 0.5 + 0.5);\n" \
+    "}\n" \
+    "float sunShare(vec3 position, vec3 normal) {\n" /* 0 in full shadow, 1 in full sun */ \
+    "    vec4 s = sunMvp * vec4(position + normal * 0.15, 1.0);\n" \
+    "    float edge = max(abs(s.x), abs(s.y));\n" \
+    "    if (edge >= 1.0) return 1.0;\n" \
+    "    vec3 q = s.xyz * 0.5 + 0.5;\n" \
+    "    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));\n" \
+    "    float lit = 0.0;\n" \
+    "    for (int y = -1; y <= 1; y++)\n" \
+    "        for (int x = -1; x <= 1; x++)\n" \
+    "            lit += step(q.z - 0.0003, textureLod(shadowMap, q.xy + vec2(x, y) * texel, 0.0).r);\n" \
+    "    return mix(lit / 9.0, 1.0, smoothstep(0.8, 1.0, edge));\n" \
+    "}\n" \
+    "vec3 lightOn(vec3 normal, float sun) {\n" \
+    "    return SUNLIGHT * sun * max(dot(normal, SUN), 0.0) + skyLight(normal);\n" \
+    "}\n" \
+    /* Distance fades to the colour of the sky behind, so the edge of the world can't be seen. */ \
+    /* 0.5% of the land shows through at VIEW_DISTANCE. */ \
+    "vec3 haze(vec3 c, vec3 position) {\n" \
     "    float d = length(position) * 2.3 / float" TO_STRING(VIEW_DISTANCE) ";\n" \
-    "    return mix(sky, c * light, exp(-d * d));\n" \
+    "    return mix(skyColor(normalize(position)), c, exp(-d * d));\n" \
+    "}\n" \
+    "vec4 finish(vec3 c) {\n" /* like a camera: bright parts roll off to white */ \
+    "    c *= 0.7;\n" \
+    "    c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);\n" \
+    "    c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));\n" \
+    "    float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n" \
+    "    return vec4(c + (grain - 0.5) / 255.0, 1.0);\n" /* hides bands in smooth gradients */ \
     "}\n"
 
 #endif
