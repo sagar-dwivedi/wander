@@ -22,6 +22,9 @@ static PlayerInput ReadInput(void) {
 }
 
 int main(void) {
+#ifdef NDEBUG
+    SetTraceLogLevel(LOG_WARNING); // the released game only reports problems
+#endif
     // Adding FLAG_MSAA_4X_HINT smooths edges a little more, but costs 170 MB or more
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
     InitWindow(1280, 720, "Wander");
@@ -32,7 +35,10 @@ int main(void) {
     Player player = PlayerSpawn();
     TerrainLoad(player.camera.position);
 
+    bool showStats = false;
+
     while (!WindowShouldClose()) { // Esc quits
+        if (IsKeyPressed(KEY_F3)) showStats = !showStats;
         if (IsKeyPressed(KEY_F)) player.flying = !player.flying;
         PlayerUpdate(&player, ReadInput(), fminf(GetFrameTime(), LONGEST_FRAME));
         Vector3 eye = player.camera.position;
@@ -45,8 +51,10 @@ int main(void) {
         EndMode3D();
         DrawText(player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, Esc quit"
                                : "Walking: WASD move, Shift run, Space jump, F fly, Esc quit", 10, 10, 20, BLACK);
-        DrawText(TextFormat("x %.0f  z %.0f  %d chunks drawn", eye.x, eye.z, drawn), 10, 35, 20, BLACK);
-        DrawFPS(10, 60);
+        if (showStats) {
+            DrawText(TextFormat("x %.0f  z %.0f  %d chunks drawn", eye.x, eye.z, drawn), 10, 35, 20, BLACK);
+            DrawFPS(10, 60);
+        }
         EndDrawing();
     }
 

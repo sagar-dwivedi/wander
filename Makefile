@@ -4,7 +4,7 @@ LDLIBS := -L$(RAYLIB)/lib -lraylib
 SRC := $(wildcard src/*.c)
 HDR := $(wildcard src/*.h)
 
-.PHONY: all run debug test clean
+.PHONY: all run debug test clean install
 all: build/wander
 debug: build/wander-debug
 
@@ -29,6 +29,20 @@ test: build/terrain-test build/props-test build/player-test
 build/%-test: tests/%_test.c $(SRC) $(HDR) Makefile
 	@mkdir -p build
 	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined $< -o $@ $(LDLIBS)
+
+# The app has raylib built in, so upgrading or removing Homebrew's copy won't break it
+APP := $(HOME)/Applications/Wander.app
+FRAMEWORKS := -framework Cocoa -framework IOKit -framework CoreVideo -framework QuartzCore -framework OpenGL
+
+install: $(SRC) $(HDR) Info.plist assets/Wander.icns Makefile
+	@mkdir -p build $(APP)/Contents/MacOS $(APP)/Contents/Resources
+	$(CC) $(filter-out -g,$(CFLAGS)) -O2 -DNDEBUG $(SRC) -o build/wander-app $(RAYLIB)/lib/libraylib.a $(FRAMEWORKS)
+	strip build/wander-app
+	install -m 644 Info.plist $(APP)/Contents/Info.plist
+	install -m 755 build/wander-app $(APP)/Contents/MacOS/wander
+	install -m 644 assets/Wander.icns $(APP)/Contents/Resources/Wander.icns
+	codesign --force --sign - $(APP)
+	touch $(APP) # so Finder notices a changed icon
 
 clean:
 	rm -rf build
