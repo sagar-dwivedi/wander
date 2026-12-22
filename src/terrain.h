@@ -7,6 +7,7 @@
 #define VIEW_CHUNKS 15   // land is loaded this many chunks out
 #define VIEW_DISTANCE (VIEW_CHUNKS * CHUNK_SIZE) // haze is thick enough here to hide the edge
 
+#define HEIGHT_STEPS 64 // heights are stored in 1/64ths, so must stay within +-511
 #define TREE_LINE 62     // heights where trees give way to rock, and rock to snow
 #define SNOW_LINE 115
 

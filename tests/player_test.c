@@ -1,6 +1,7 @@
 // Run with: make test
 #undef NDEBUG
 #include "../src/terrain.c"
+#include "../src/grass.c"
 #include "../src/noise.c"
 #include "../src/props.c"
 #include "../src/shading.c"

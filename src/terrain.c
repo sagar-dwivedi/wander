@@ -1,4 +1,5 @@
 #include "terrain.h"
+#include "grass.h"
 #include "noise.h"
 #include "props.h"
 #include "raymath.h"
@@ -12,7 +13,6 @@
 #define GRID 32 // slots per side; must be a power of two
 #define BUILD_SECONDS 0.001 // most time spent building land per frame
 #define INDEX_COUNT (CHUNK_SIZE * CHUNK_SIZE * 6)
-#define HEIGHT_STEPS 64 // heights are stored in 1/64ths, so must stay within +-511
 #define GL_SHORT 0x1402 // rlgl has no name for this one
 
 // 4 bytes. The vertex shader works out x and z from the vertex number.
@@ -37,6 +37,7 @@ _Static_assert((GRID & (GRID - 1)) == 0 && 2 * VIEW_CHUNKS + 1 <= GRID, "GRID mu
 typedef struct { int x, z; } Offset;
 static Offset nearby[GRID * GRID]; // every chunk in view, nearest first
 static int nearbyCount;
+static unsigned int grassVao; // reads land vertices as whole clumps of plants
 static unsigned int sharedIndices; // every chunk has the same triangles
 static WorldShader landShader, landShadowShader;
 static int landOrigin, landShadowOrigin;
@@ -130,6 +131,7 @@ static const char *fragmentShader =
     "in float land;\n"
     "in vec2 normalXZ;\n"
     "out vec4 color;\n"
+    GROUND_GLSL
     SHADE_GLSL
     "vec3 water(vec2 waves, float ripple, float sun) {\n"
     "    vec3 normal = normalize(vec3(waves.x, 1.0, waves.y));\n"
@@ -155,13 +157,9 @@ static const char *fragmentShader =
     "        color = finish(haze(water(waves, waveB.r, sun), position));\n"
     "        return;\n"
     "    }\n"
-    "    float h = land + (mid.r - 0.5) * 5.0 * smoothstep(1.0, 8.0, land)\n" // ragged edges between kinds of ground
-    "                   + (wide.g - 0.5) * 40.0 * smoothstep(20.0, 60.0, land);\n"
-    "    float rocky = 1.0 - smoothstep(0.70, 0.82, normal.y + (mid.g - 0.5) * 0.25);\n"
-    "    rocky = max(rocky, smoothstep(" TO_STRING(TREE_LINE) ".0 - 6.0, " TO_STRING(TREE_LINE) ".0 + 10.0, h));\n"
+    "    float h = raggedHeight(land, mid, wide), rocky = rockiness(normal.y, h, mid);\n"
     "    float snowy = smoothstep(" TO_STRING(SNOW_LINE) ".0 - 8.0, " TO_STRING(SNOW_LINE) ".0 + 8.0, h) * smoothstep(0.60, 0.75, normal.y);\n"
-    "    vec3 grass = mix(vec3(0.045, 0.090, 0.020), vec3(0.135, 0.150, 0.045), smoothstep(0.3, 0.75, wide.r * 0.6 + mid.g * 0.4));\n"
-    "    vec3 c = mix(vec3(0.44, 0.35, 0.21), grass, smoothstep(1.0, 3.0, h + (fine.r - 0.5) * 1.5));\n"
+    "    vec3 c = mix(vec3(0.44, 0.35, 0.21), grassColor(mid, wide), smoothstep(1.0, 3.0, h + (fine.r - 0.5) * 1.5));\n"
     "    c = mix(c, mix(vec3(0.13, 0.115, 0.10), vec3(0.23, 0.21, 0.185), mid.r), rocky);\n"
     "    c *= 0.55 + 0.9 * fine.g;\n"
     "    c *= mix(0.45, 1.0, smoothstep(0.0, 0.7, land));\n" // wet sand is darker
@@ -204,6 +202,19 @@ static bool FrustumSeesBox(const Frustum *f, BoundingBox box) {
 static unsigned char PackNormal(float v) { return (unsigned char)((v * 0.5f + 0.5f) * 255 + 0.5f); }
 static short PackHeight(float v) { return (short)lroundf(Clamp(v, -511, 511) * HEIGHT_STEPS); }
 
+// Points the current VAO at a chunk's vertices. divisor 0 reads a new one for each
+// corner of a triangle, 1 for each instance.
+static void SetVertexLayout(unsigned int vbo, int first, int divisor) {
+    int start = first * (int)sizeof(Vertex);
+    rlEnableVertexBuffer(vbo);
+    rlSetVertexAttribute(0, 1, GL_SHORT, false, sizeof(Vertex), start + (int)offsetof(Vertex, height));
+    rlSetVertexAttribute(1, 2, RL_UNSIGNED_BYTE, true, sizeof(Vertex), start + (int)offsetof(Vertex, normalX));
+    for (int i = 0; i < 2; i++) {
+        rlEnableVertexAttribute(i);
+        rlSetVertexAttributeDivisor(i, divisor);
+    }
+}
+
 static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
     int originX = chunkX * CHUNK_SIZE, originZ = chunkZ * CHUNK_SIZE;
 
@@ -239,13 +250,10 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
         rlUpdateVertexBuffer(chunk->vbo, vertices, sizeof vertices, 0);
         return;
     }
+    chunk->vbo = rlLoadVertexBuffer(vertices, sizeof vertices, true);
     chunk->vao = rlLoadVertexArray();
     rlEnableVertexArray(chunk->vao);
-    chunk->vbo = rlLoadVertexBuffer(vertices, sizeof vertices, true);
-    rlSetVertexAttribute(0, 1, GL_SHORT, false, sizeof(Vertex), offsetof(Vertex, height));
-    rlEnableVertexAttribute(0);
-    rlSetVertexAttribute(1, 2, RL_UNSIGNED_BYTE, true, sizeof(Vertex), offsetof(Vertex, normalX));
-    rlEnableVertexAttribute(1);
+    SetVertexLayout(chunk->vbo, 0, 0);
     rlEnableVertexBufferElement(sharedIndices);
     rlDisableVertexArray();
 }
@@ -284,6 +292,8 @@ static void BuildNearby(Vector3 eye, double seconds) {
 void TerrainLoad(Vector3 eye) {
     double start = GetTime();
     ShadingLoad();
+    GrassLoad();
+    grassVao = rlLoadVertexArray();
     landShader = WorldShaderLoad("land", vertexShader, fragmentShader);
     landShadowShader = WorldShaderLoad("land shadow", vertexShader, SHADOW_FRAGMENT);
     landOrigin = GetShaderLocation(landShader.shader, "origin");
@@ -320,7 +330,7 @@ static int DrawVisible(Matrix mvp, Vector3 eye, bool shadow) {
         BoundingBox box = {{origin.x, origin.y + chunk->low, origin.z},
                            {origin.x + CHUNK_SIZE, origin.y + chunk->high, origin.z + CHUNK_SIZE}};
         // Branches and rocks can reach past the land's own box
-        BoundingBox propBox = {Vector3SubtractValue(box.min, PROP_CELL / 2), Vector3AddValue(box.max, PROP_CELL / 2)};
+        BoundingBox propBox = {Vector3SubtractValue(box.min, PROP_CELL / 2.0f), Vector3AddValue(box.max, PROP_CELL / 2.0f)};
         propBox.max.y = box.max.y + TREE_MAX_HEIGHT;
         if (!FrustumSeesBox(&view, propBox)) continue;
         PropsQueue(chunk->props, chunk->propCount, eye);
@@ -334,6 +344,53 @@ static int DrawVisible(Matrix mvp, Vector3 eye, bool shadow) {
     return drawn;
 }
 
+// Distance from 0 to the nearest part of [start, start + length]
+static float Gap(float start, float length) { return fmaxf(fmaxf(start, -start - length), 0); }
+
+static void DrawGrass(Matrix mvp, Vector3 eye) {
+    Frustum view = FrustumFromMatrix(mvp);
+    GrassBegin(mvp);
+    rlEnableVertexArray(grassVao);
+    float dense = GrassReach(GRASS_SPARSE);
+    int eyeX = (int)floorf(eye.x / CHUNK_SIZE), eyeZ = (int)floorf(eye.z / CHUNK_SIZE);
+    int reach = GRASS_RANGE / CHUNK_SIZE + 1;
+    for (int z = eyeZ - reach; z <= eyeZ + reach; z++) {
+        for (int x = eyeX - reach; x <= eyeX + reach; x++) {
+            const Chunk *chunk = &chunks[z & (GRID - 1)][x & (GRID - 1)];
+            if (!chunk->vao || chunk->x != x || chunk->z != z || chunk->high <= 0) continue;
+            Vector3 origin = {(float)(x * CHUNK_SIZE) - eye.x, -eye.y, (float)(z * CHUNK_SIZE) - eye.z};
+            float distance = hypotf(Gap(origin.x, CHUNK_SIZE), Gap(origin.z, CHUNK_SIZE));
+            BoundingBox box = {{origin.x - 1, origin.y + chunk->low - 1, origin.z - 1},
+                               {origin.x + CHUNK_SIZE + 1, origin.y + chunk->high + 1, origin.z + CHUNK_SIZE + 1}};
+            if (distance >= GRASS_RANGE || !FrustumSeesBox(&view, box)) continue;
+
+            // A few plants all over the chunk
+            GrassChunk(origin, NoiseHash(x, z, 3));
+            SetVertexLayout(chunk->vbo, 0, 1);
+            int standing = GrassStanding(distance);
+            GrassDraw(0, SIDE * SIDE, 0, standing < GRASS_SPARSE ? standing : GRASS_SPARSE);
+
+            // Many more in a circle around the camera, one row of points at a time
+            if (distance >= dense) continue;
+            for (int row = 0; row < CHUNK_SIZE; row++) {
+                float dz = Gap(origin.z + row, 1);
+                if (dz >= dense) continue;
+                float half = sqrtf(dense * dense - dz * dz);
+                int from = (int)Clamp(floorf(-half - origin.x), 0, CHUNK_SIZE), to = (int)Clamp(ceilf(half - origin.x), 0, CHUNK_SIZE);
+                box.min.x = origin.x + from - 1;
+                box.max.x = origin.x + to + 1;
+                box.min.z = origin.z + row - 1;
+                box.max.z = origin.z + row + 2;
+                if (from >= to || !FrustumSeesBox(&view, box)) continue;
+                int first = row * SIDE + from;
+                SetVertexLayout(chunk->vbo, first, 1);
+                GrassDraw(first, to - from, GRASS_SPARSE, GrassStanding(dz) - GRASS_SPARSE);
+            }
+        }
+    }
+    GrassEnd();
+}
+
 int TerrainDraw(Vector3 eye) {
     // Draw relative to the camera: far from the origin, large coordinates would make the land shake
     Matrix look = rlGetMatrixModelview();
@@ -345,6 +402,7 @@ int TerrainDraw(Vector3 eye) {
     DrawVisible(ShadowBegin(), eye, true);
     ShadowEnd();
     int drawn = DrawVisible(mvp, eye, false);
+    DrawGrass(mvp, eye);
     SkyDraw(mvp); // last, so it only fills what nothing else covered
     rlDisableVertexArray();
     rlDisableShader();
@@ -363,5 +421,7 @@ void TerrainUnload(void) {
     rlUnloadVertexBuffer(sharedIndices);
     UnloadShader(landShader.shader);
     UnloadShader(landShadowShader.shader);
+    GrassUnload();
+    rlUnloadVertexArray(grassVao);
     ShadingUnload();
 }

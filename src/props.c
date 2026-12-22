@@ -26,7 +26,7 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
 
     float forest = SmoothStep(-0.05f, 0.3f, Noise(x / 140 + 500, z / 140 + 500));
     float treeChance = 0.02f + 0.83f * forest;
-    if (chance > fmaxf(treeChance, 0.1f)) return false; // most cells stop here, before the slower part
+    if (chance > treeChance + 0.1f) return false; // most cells stop here, before the slower part
 
     float y = TerrainBed(x, z);
     if (y < 3) return false;
@@ -42,7 +42,12 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
             prop->position.y -= TRUNK_RADIUS * prop->size; // no gap under the trunk on a slope
             return true;
         }
-        if (chance > treeChance + 0.02f) return false; // few rocks on grass
+        if (chance > treeChance + 0.1f) return false;
+        if (chance > treeChance + 0.02f) { // on grass, more bushes than rocks
+            prop->kind = PROP_BUSH;
+            prop->size = 0.6f + 0.8f * size;
+            return true;
+        }
     } else if (chance > 0.1f) {
         return false;
     }
@@ -92,7 +97,7 @@ Vector2 PropsPush(float x, float z, float radius) {
 
 // --- Drawing ----------------------------------------------------------------
 
-typedef enum { BARK, LEAF, STONE } Surface;
+typedef enum { BARK, LEAF, STONE, BUSH } Surface;
 
 typedef struct { float x, y, z, surface; } MeshVertex;
 typedef struct { Vector3 position; float size, turn; } Instance; // position is relative to the camera
@@ -146,6 +151,7 @@ static const char *propFragmentShader =
     "    vec3 normal = normalize(cross(dFdx(position), dFdy(position)));\n" // flat faces, so none are stored
     "    vec4 grain = texture(noise, (shape.xz + shape.y * vec2(0.7, 0.4)) / 3.0);\n"
     "    vec3 c = surface < 0.5 ? vec3(0.085, 0.055, 0.035)\n"
+    "           : surface > 2.5 ? mix(vec3(0.040, 0.085, 0.022), vec3(0.100, 0.115, 0.035), tint) * (0.35 + 0.65 * smoothstep(0.0, 0.8, shape.y))\n" // dark underneath
     "           : surface < 1.5 ? mix(vec3(0.022, 0.060, 0.022), vec3(0.060, 0.095, 0.028), tint)\n"
     "                           : mix(vec3(0.15, 0.14, 0.125), vec3(0.24, 0.22, 0.20), tint);\n"
     "    c *= 0.45 + 1.1 * grain.g;\n"
@@ -154,6 +160,7 @@ static const char *propFragmentShader =
     "        normal = normalize(normal + (grain.rgb - 0.5) * 0.9);\n"
     "        inside = smoothstep(0.0, 1.6, length(shape.xz)) * 0.6 + 0.4;\n"
     "    }\n"
+    "    if (surface > 2.5) normal = normalize(normal + (grain.rgb - 0.5) * 1.4);\n"
     "    color = finish(haze(c * lightOn(normal, sunShare(position, normal)) * inside, position));\n"
     "}\n";
 
@@ -199,6 +206,26 @@ static int BuildRock(MeshVertex *v) {
     return n;
 }
 
+// A few overlapping rounded lumps with uneven outlines
+static int BuildBush(MeshVertex *v) {
+    static const float lumps[4][4] = {{0, 0.35f, 0, 0.65f}, {0.5f, 0.25f, 0.15f, 0.48f}, {-0.35f, 0.25f, 0.42f, 0.5f}, {-0.2f, 0.22f, -0.5f, 0.46f}};
+    int n = 0;
+    for (int i = 0; i < 4; i++) { // x, y, z, radius
+        float r = lumps[i][3];
+        int first = n;
+        n += AddBand(v + n, 8, r * 0.6f, -r * 0.8f, r, 0, BUSH);
+        n += AddBand(v + n, 8, r, 0, r * 0.75f, r * 0.65f, BUSH);
+        n += AddBand(v + n, 8, r * 0.75f, r * 0.65f, 0, r, BUSH);
+        for (int k = first; k < n; k++) {
+            float bump = 1 + 0.16f * sinf(v[k].x * 9 + i) * cosf(v[k].z * 11 + v[k].y * 7);
+            v[k].x = v[k].x * bump + lumps[i][0];
+            v[k].y = v[k].y * bump + lumps[i][1];
+            v[k].z = v[k].z * bump + lumps[i][2];
+        }
+    }
+    return n;
+}
+
 void PropsLoad(void) {
     propShader = WorldShaderLoad("prop", propVertexShader, propFragmentShader);
     propShadowShader = WorldShaderLoad("prop shadow", propVertexShader, SHADOW_FRAGMENT);
@@ -206,7 +233,9 @@ void PropsLoad(void) {
     for (int kind = 0; kind < PROP_KINDS; kind++) {
         Batch *batch = &batches[kind];
         MeshVertex vertices[MESH_MAX];
-        batch->vertexCount = kind == PROP_TREE ? BuildTree(vertices) : BuildRock(vertices);
+        batch->vertexCount = kind == PROP_TREE   ? BuildTree(vertices)
+                             : kind == PROP_ROCK ? BuildRock(vertices)
+                                                 : BuildBush(vertices);
         batch->count = 0;
         batch->mesh = rlLoadVertexBuffer(vertices, batch->vertexCount * (int)sizeof(MeshVertex), false);
         for (int pass = 0; pass < 2; pass++) {

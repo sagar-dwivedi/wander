@@ -31,6 +31,21 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
 // Fragment shader for casting shadows: only depth matters
 #define SHADOW_FRAGMENT "#version 330\nvoid main() {}\n"
 
+// What the ground is made of, shared by the land and what grows on it.
+// "mid" and "wide" are the noise image sampled at world / 32 and world / 256.
+#define GROUND_GLSL \
+    "float raggedHeight(float land, vec4 mid, vec4 wide) {\n" /* uneven edges between kinds of ground */ \
+    "    return land + (mid.r - 0.5) * 5.0 * smoothstep(1.0, 8.0, land)\n" \
+    "                + (wide.g - 0.5) * 40.0 * smoothstep(20.0, 60.0, land);\n" \
+    "}\n" \
+    "float rockiness(float up, float h, vec4 mid) {\n" /* steep or high */ \
+    "    float steep = 1.0 - smoothstep(0.70, 0.82, up + (mid.g - 0.5) * 0.25);\n" \
+    "    return max(steep, smoothstep(" TO_STRING(TREE_LINE) ".0 - 6.0, " TO_STRING(TREE_LINE) ".0 + 10.0, h));\n" \
+    "}\n" \
+    "vec3 grassColor(vec4 mid, vec4 wide) {\n" \
+    "    return mix(vec3(0.045, 0.090, 0.020), vec3(0.135, 0.150, 0.045), smoothstep(0.3, 0.75, wide.r * 0.6 + mid.g * 0.4));\n" \
+    "}\n"
+
 #define SHADE_GLSL \
     "uniform mat4 sunMvp;\n" \
     "uniform vec2 eye;\n"            /* world x and z of the camera, wrapped every 4096 units */ \

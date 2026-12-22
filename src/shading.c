@@ -66,7 +66,8 @@ WorldShader WorldShaderLoad(const char *name, const char *vertex, const char *fr
 static void FillNoise(float *out, int cells, float offset) {
     float low = INFINITY, high = -INFINITY;
     for (int i = 0; i < NOISE_SIZE * NOISE_SIZE; i++) {
-        float x = (float)(i % NOISE_SIZE) / NOISE_SIZE, z = (float)(i / NOISE_SIZE) / NOISE_SIZE;
+        int column = i % NOISE_SIZE, row = i / NOISE_SIZE;
+        float x = (float)column / NOISE_SIZE, z = (float)row / NOISE_SIZE;
         out[i] = 0;
         float amplitude = 1;
         for (int c = cells; c <= NOISE_SIZE / 4; c *= 2, amplitude *= 0.6f)
