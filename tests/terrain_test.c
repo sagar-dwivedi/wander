@@ -1,35 +1,63 @@
 // Run with: make test
 #undef NDEBUG
-#include "../src/terrain.h"
-#include "raymath.h"
+#include "../src/terrain.c" // the .c file, so chunk loading can be checked from inside
 #include <assert.h>
-#include <math.h>
+#include <limits.h>
 #include <stdio.h>
 
-int main(void) {
-    // Same seed gives the same world, another seed a different one, with no cliffs
-    float low = 1e9f, high = -1e9f, changed = 0;
+static float Random(int limit) { return (float)GetRandomValue(-limit, limit); }
+
+static void TestHeights(void) {
+    float low = INFINITY, high = -INFINITY;
+    TerrainSeed(1);
     for (float x = -500; x < 500; x += 7.3f) {
         for (float z = -500; z < 500; z += 7.3f) {
-            TerrainSeed(1);
             float h = TerrainHeight(x, z);
             assert(h == TerrainHeight(x, z));
-            assert(fabsf(h - TerrainHeight(x + 0.01f, z)) < 0.1f);
+            assert(fabsf(h - TerrainHeight(x + 0.01f, z)) < 0.1f); // no cliffs
             low = fminf(low, h);
             high = fmaxf(high, h);
-            TerrainSeed(2);
-            changed += h != TerrainHeight(x, z);
         }
     }
-    assert(low >= 0 && high > 20 && changed > 1000);
+    assert(low == 0 && high > 20); // both lakes and hills
 
-    // A box containing any on-screen point must never be hidden
-    Matrix projection = MatrixPerspective(60 * DEG2RAD, 16 / 9.0, 0.1, 2000);
+    // Still smooth a very long way from the start
+    for (float x = 1000000; x < 1000500; x += 0.25f)
+        assert(fabsf(TerrainHeight(x, -x) - TerrainHeight(x + 0.25f, -x)) < 0.6f);
+}
+
+// Different seeds must give unrelated worlds
+static void TestSeeds(void) {
+    enum { SEEDS = 12, SAMPLES = 50 };
+    static float h[SEEDS][SAMPLES * SAMPLES];
+    for (int s = 0; s < SEEDS; s++) {
+        float mean = 0, square = 0;
+        TerrainSeed(s);
+        for (int i = 0; i < SAMPLES * SAMPLES; i++) {
+            h[s][i] = LandHeight((i % SAMPLES) * 160 - 4000, (i / SAMPLES) * 160 - 4000);
+            mean += h[s][i] / (SAMPLES * SAMPLES);
+        }
+        for (int i = 0; i < SAMPLES * SAMPLES; i++) square += (h[s][i] - mean) * (h[s][i] - mean);
+        for (int i = 0; i < SAMPLES * SAMPLES; i++) h[s][i] = (h[s][i] - mean) / sqrtf(square);
+    }
+    for (int a = 0; a < SEEDS; a++) {
+        for (int b = a + 1; b < SEEDS; b++) {
+            float correlation = 0;
+            for (int i = 0; i < SAMPLES * SAMPLES; i++) correlation += h[a][i] * h[b][i];
+            assert(fabsf(correlation) < 0.2f);
+        }
+    }
+}
+
+// A box containing any on-screen point must never be hidden
+static void TestVisibility(void) {
+    Matrix projection = MatrixPerspective(60 * DEG2RAD, 16 / 9.0, 0.5, VIEW_DISTANCE);
     int onScreen = 0, hidden = 0;
     for (int i = 0; i < 200000; i++) {
-        #define R(a) ((float)GetRandomValue(-(a), (a)))
-        Matrix m = MatrixMultiply(MatrixLookAt((Vector3){R(300), R(100), R(300)}, (Vector3){R(300), R(100) + 0.5f, R(300)}, (Vector3){0, 1, 0}), projection);
-        Vector3 p = {R(500), R(60), R(500)};
+        Vector3 eye = {Random(300), Random(100), Random(300)};
+        Vector3 target = {Random(300), Random(100) + 0.5f, Random(300)};
+        Matrix m = MatrixMultiply(MatrixLookAt(eye, target, (Vector3){0, 1, 0}), projection);
+        Vector3 p = {Random(500), Random(60), Random(500)};
         BoundingBox box = {{p.x - 32, p.y - 5, p.z - 32}, {p.x + 32, p.y + 5, p.z + 32}};
         Frustum f = FrustumFromMatrix(m);
         Quaternion c = QuaternionTransform((Quaternion){p.x, p.y, p.z, 1}, m);
@@ -40,7 +68,82 @@ int main(void) {
         hidden += !seen;
     }
     assert(onScreen > 1000 && hidden > 1000); // both cases were really tested
+}
 
-    printf("terrain tests passed (heights %.1f to %.1f)\n", low, high);
+// Counts missing chunks around the eye, and checks that loaded ones hold the right land
+static int CountMissing(Vector3 eye, bool nearestFirst) {
+    int missing = 0, closestMissing = INT_MAX, furthestLoaded = 0;
+    int eyeX = (int)floorf(eye.x / CHUNK_SIZE), eyeZ = (int)floorf(eye.z / CHUNK_SIZE);
+    for (int z = -VIEW_CHUNKS; z <= VIEW_CHUNKS; z++) {
+        for (int x = -VIEW_CHUNKS; x <= VIEW_CHUNKS; x++) {
+            int distance = x * x + z * z; // squared
+            if (distance > VIEW_CHUNKS * VIEW_CHUNKS) continue;
+            const Chunk *c = &chunks[(eyeZ + z) & (GRID - 1)][(eyeX + x) & (GRID - 1)];
+            if (!c->vao || c->x != eyeX + x || c->z != eyeZ + z) {
+                missing++;
+                if (distance < closestMissing) closestMissing = distance;
+                continue;
+            }
+            if (distance > furthestLoaded) furthestLoaded = distance;
+            float h = TerrainHeight(c->x * CHUNK_SIZE + 20, c->z * CHUNK_SIZE + 40);
+            assert(h >= c->low && h <= c->high);
+        }
+    }
+    if (nearestFirst) assert(furthestLoaded <= closestMissing);
+    return missing;
+}
+
+// Each update must build at least one chunk
+static void UpdateUntilLoaded(Vector3 eye, bool nearestFirst) {
+    int missing = CountMissing(eye, nearestFirst);
+    assert(missing > 0);
+    while (missing > 0) {
+        TerrainUpdate(eye);
+        int now = CountMissing(eye, nearestFirst);
+        assert(now < missing);
+        missing = now;
+    }
+}
+
+static void TestLoading(void) {
+    SetTraceLogLevel(LOG_WARNING);
+    SetConfigFlags(FLAG_WINDOW_HIDDEN);
+    InitWindow(320, 180, "terrain test");
+    rlSetClipPlanes(0.5, VIEW_DISTANCE);
+    TerrainSeed(1);
+
+    Vector3 eye = {-30, 60, 10};
+    TerrainLoad(eye);
+    assert(CountMissing(eye, false) == 0);
+
+    // Fly across the origin, one chunk at a time
+    for (int step = 0; step < 2 * GRID; step++) {
+        eye.x += CHUNK_SIZE;
+        eye.z -= CHUNK_SIZE * 0.6f;
+        UpdateUntilLoaded(eye, false);
+    }
+
+    // Jump somewhere new, where all the land is missing
+    eye.x += 10000;
+    UpdateUntilLoaded(eye, true);
+
+    Camera3D camera = {.position = eye, .target = {eye.x + 10, 57, eye.z}, .up = {0, 1, 0}, .fovy = 60};
+    BeginDrawing();
+    BeginMode3D(camera);
+    int drawn = TerrainDraw(eye, SKYBLUE);
+    EndMode3D();
+    EndDrawing();
+    assert(drawn > 50 && drawn < nearbyCount / 2); // what's ahead, not what's behind
+
+    TerrainUnload();
+    CloseWindow();
+}
+
+int main(void) {
+    TestHeights();
+    TestSeeds();
+    TestVisibility();
+    TestLoading();
+    puts("terrain tests passed");
     return 0;
 }

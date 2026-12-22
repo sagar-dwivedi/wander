@@ -3,8 +3,11 @@
 #include "rlgl.h"
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 #define SIDE (CHUNK_SIZE + 1) // vertices per side
+#define GRID 32 // slots per side; must be a power of two
+#define BUILD_SECONDS 0.001 // most time spent building land per frame
 #define INDEX_COUNT (CHUNK_SIZE * CHUNK_SIZE * 6)
 #define HEIGHT_STEPS 64 // heights are stored in 1/64ths, so must stay within +-511
 #define GL_SHORT 0x1402 // rlgl has no name for this one
@@ -16,14 +19,22 @@ typedef struct {
 } Vertex;
 
 typedef struct {
-    unsigned int vao, vbo;
-    BoundingBox box;
+    unsigned int vao, vbo; // 0 until the slot is first used
+    int x, z;              // which chunk is in this slot, counted in chunks
+    float low, high;
 } Chunk;
 
-static Chunk chunks[WORLD_CHUNKS * WORLD_CHUNKS];
+// The grid wraps around: chunk (x, z) always lives in slot (x % GRID, z % GRID).
+// Moving on overwrites the land furthest behind, so memory use never grows.
+static Chunk chunks[GRID][GRID];
+_Static_assert((GRID & (GRID - 1)) == 0 && 2 * VIEW_CHUNKS + 1 <= GRID, "GRID must be a power of two and wider than the view");
+
+typedef struct { int x, z; } Offset;
+static Offset nearby[GRID * GRID]; // every chunk in view, nearest first
+static int nearbyCount;
 static unsigned int sharedIndices; // every chunk has the same triangles
 static Shader shader;
-static int mvpLoc, originLoc, eyeLoc, skyLoc;
+static int mvpLoc, originLoc, skyLoc;
 static unsigned int worldSeed = 1;
 
 // --- Noise ------------------------------------------------------------------
@@ -35,7 +46,8 @@ static float Corner(int ix, int iz, float dx, float dz) {
         {0.7071f, 0.7071f}, {-0.7071f, 0.7071f}, {0.7071f, -0.7071f}, {-0.7071f, -0.7071f},
     };
     unsigned int h = worldSeed ^ ((unsigned int)ix * 374761393u) ^ ((unsigned int)iz * 668265263u);
-    h = (h ^ (h >> 13)) * 1274126177u;
+    h = (h ^ (h >> 16)) * 0x85ebca6bu; // mix well, or similar seeds give related worlds
+    h = (h ^ (h >> 13)) * 0xc2b2ae35u;
     h ^= h >> 16;
     return dirs[h & 7][0] * dx + dirs[h & 7][1] * dz;
 }
@@ -78,26 +90,27 @@ static const char *vertexShader =
     "layout(location = 0) in float steps;\n"
     "layout(location = 1) in vec2 slope;\n"
     "uniform mat4 mvp;\n"
-    "uniform vec2 origin;\n"
-    "out vec3 position;\n"
+    "uniform vec3 origin;\n" // chunk corner relative to the camera
+    "out vec3 position;\n"   // relative to the camera
+    "out float land;\n"
     "out vec2 normalXZ;\n"
     "void main() {\n"
     "    float height = steps / " TO_STRING(HEIGHT_STEPS) ".0;\n"
-    "    vec2 xz = origin + vec2(gl_VertexID % SIDE, gl_VertexID / SIDE);\n"
-    "    position = vec3(xz.x, height, xz.y);\n"
+    "    land = height;\n"
+    "    position = origin + vec3(gl_VertexID % SIDE, max(height, 0.0), gl_VertexID / SIDE);\n"
     "    normalXZ = slope * 2.0 - 1.0;\n"
-    "    gl_Position = mvp * vec4(xz.x, max(height, 0.0), xz.y, 1.0);\n"
+    "    gl_Position = mvp * vec4(position, 1.0);\n"
     "}\n";
 
 static const char *fragmentShader =
     "#version 330\n"
     "in vec3 position;\n"
+    "in float land;\n"
     "in vec2 normalXZ;\n"
-    "uniform vec3 eye;\n"
     "uniform vec3 sky;\n"
     "out vec4 color;\n"
     "void main() {\n"
-    "    float h = position.y;\n"
+    "    float h = land;\n"
     "    vec3 normal = normalize(vec3(normalXZ.x, sqrt(max(1.0 - dot(normalXZ, normalXZ), 0.0)), normalXZ.y));\n"
     "    vec3 rock = vec3(0.47, 0.44, 0.40);\n"
     "    vec3 c = mix(vec3(0.84, 0.77, 0.55), vec3(0.35, 0.57, 0.26), smoothstep(1.0, 3.0, h));\n" // sand to grass
@@ -109,7 +122,7 @@ static const char *fragmentShader =
     "        normal = vec3(0.0, 1.0, 0.0);\n"
     "    }\n"
     "    float light = 0.4 + 0.6 * max(dot(normal, vec3(0.48, 0.72, 0.50)), 0.0);\n"
-    "    float d = distance(eye, vec3(position.x, max(h, 0.0), position.z)) * 0.0024;\n"
+    "    float d = length(position) * 2.3 / float" TO_STRING(VIEW_DISTANCE) ";\n" // 0.5% of the land shows through at VIEW_DISTANCE
     "    color = vec4(mix(sky, c * light, exp(-d * d)), 1.0);\n"
     "}\n";
 
@@ -118,7 +131,9 @@ static const char *fragmentShader =
 static unsigned char PackNormal(float v) { return (unsigned char)((v * 0.5f + 0.5f) * 255 + 0.5f); }
 static short PackHeight(float v) { return (short)lroundf(Clamp(v, -511, 511) * HEIGHT_STEPS); }
 
-static Chunk BuildChunk(int originX, int originZ) {
+static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
+    int originX = chunkX * CHUNK_SIZE, originZ = chunkZ * CHUNK_SIZE;
+
     // One extra height on every side, so slopes match across chunk edges
     float h[SIDE + 2][SIDE + 2];
     for (int z = 0; z < SIDE + 2; z++)
@@ -138,17 +153,23 @@ static Chunk BuildChunk(int originX, int originZ) {
         }
     }
 
-    Chunk chunk = {.box = {{originX, low, originZ}, {originX + CHUNK_SIZE, high, originZ + CHUNK_SIZE}}};
-    chunk.vao = rlLoadVertexArray();
-    rlEnableVertexArray(chunk.vao);
-    chunk.vbo = rlLoadVertexBuffer(vertices, sizeof vertices, false);
+    chunk->x = chunkX;
+    chunk->z = chunkZ;
+    chunk->low = low;
+    chunk->high = high;
+    if (chunk->vao) {
+        rlUpdateVertexBuffer(chunk->vbo, vertices, sizeof vertices, 0);
+        return;
+    }
+    chunk->vao = rlLoadVertexArray();
+    rlEnableVertexArray(chunk->vao);
+    chunk->vbo = rlLoadVertexBuffer(vertices, sizeof vertices, true);
     rlSetVertexAttribute(0, 1, GL_SHORT, false, sizeof(Vertex), offsetof(Vertex, height));
     rlEnableVertexAttribute(0);
     rlSetVertexAttribute(1, 2, RL_UNSIGNED_BYTE, true, sizeof(Vertex), offsetof(Vertex, normalX));
     rlEnableVertexAttribute(1);
     rlEnableVertexBufferElement(sharedIndices);
     rlDisableVertexArray();
-    return chunk;
 }
 
 static unsigned int LoadIndices(void) {
@@ -164,40 +185,72 @@ static unsigned int LoadIndices(void) {
     return rlLoadVertexBuffer(indices, sizeof indices, false);
 }
 
-void TerrainLoad(void) {
+static int CompareOffsets(const void *a, const void *b) {
+    const Offset *p = a, *q = b;
+    return (p->x * p->x + p->z * p->z) - (q->x * q->x + q->z * q->z);
+}
+
+// Builds missing land around the eye, nearest first, until time runs out
+static void BuildNearby(Vector3 eye, double seconds) {
+    double start = GetTime();
+    int eyeX = (int)floorf(eye.x / CHUNK_SIZE), eyeZ = (int)floorf(eye.z / CHUNK_SIZE);
+    for (int i = 0; i < nearbyCount; i++) {
+        int x = eyeX + nearby[i].x, z = eyeZ + nearby[i].z;
+        Chunk *chunk = &chunks[z & (GRID - 1)][x & (GRID - 1)];
+        if (chunk->vao && chunk->x == x && chunk->z == z) continue;
+        BuildChunk(chunk, x, z);
+        if (GetTime() - start > seconds) return;
+    }
+}
+
+void TerrainLoad(Vector3 eye) {
     double start = GetTime();
     shader = LoadShaderFromMemory(vertexShader, fragmentShader);
     mvpLoc = GetShaderLocation(shader, "mvp");
     originLoc = GetShaderLocation(shader, "origin");
-    eyeLoc = GetShaderLocation(shader, "eye");
     skyLoc = GetShaderLocation(shader, "sky");
+    // If either shader has an error, raylib swaps in its own, which lacks these
+    if (mvpLoc < 0 || originLoc < 0 || skyLoc < 0)
+        TraceLog(LOG_FATAL, "TERRAIN: a shader did not compile, see the warnings above"); // exits
     sharedIndices = LoadIndices();
-    for (int z = 0; z < WORLD_CHUNKS; z++)
-        for (int x = 0; x < WORLD_CHUNKS; x++)
-            chunks[z * WORLD_CHUNKS + x] = BuildChunk((x - WORLD_CHUNKS / 2) * CHUNK_SIZE,
-                                                      (z - WORLD_CHUNKS / 2) * CHUNK_SIZE);
-    TraceLog(LOG_INFO, "TERRAIN: %d chunks built in %.0f ms", WORLD_CHUNKS * WORLD_CHUNKS, (GetTime() - start) * 1000);
+
+    nearbyCount = 0;
+    for (int z = -VIEW_CHUNKS; z <= VIEW_CHUNKS; z++)
+        for (int x = -VIEW_CHUNKS; x <= VIEW_CHUNKS; x++)
+            if (x * x + z * z <= VIEW_CHUNKS * VIEW_CHUNKS) nearby[nearbyCount++] = (Offset){x, z};
+    qsort(nearby, nearbyCount, sizeof *nearby, CompareOffsets);
+
+    BuildNearby(eye, INFINITY);
+    TraceLog(LOG_INFO, "TERRAIN: %d chunks built in %.0f ms", nearbyCount, (GetTime() - start) * 1000);
 }
+
+// ponytail: builds on the main thread, at 0.14 ms a chunk. Move to threads if chunks get much slower.
+void TerrainUpdate(Vector3 eye) { BuildNearby(eye, BUILD_SECONDS); }
 
 // Uses rlgl rather than DrawMesh, which re-sends the shader, material and
 // matrices for every mesh. Here they are set once, then each chunk only needs its origin.
 int TerrainDraw(Vector3 eye, Color sky) {
-    Matrix mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+    // Draw relative to the camera: far from the origin, large coordinates would make the land shake
+    Matrix look = rlGetMatrixModelview();
+    look.m12 = look.m13 = look.m14 = 0;
+    Matrix mvp = MatrixMultiply(look, rlGetMatrixProjection());
     Frustum view = FrustumFromMatrix(mvp);
     Vector3 skyColor = {sky.r / 255.0f, sky.g / 255.0f, sky.b / 255.0f};
 
     rlDrawRenderBatchActive(); // anything raylib has queued goes first
     rlEnableShader(shader.id);
     rlSetUniformMatrix(mvpLoc, mvp);
-    rlSetUniform(eyeLoc, &eye, RL_SHADER_UNIFORM_VEC3, 1);
     rlSetUniform(skyLoc, &skyColor, RL_SHADER_UNIFORM_VEC3, 1);
 
     int drawn = 0;
-    for (int i = 0; i < WORLD_CHUNKS * WORLD_CHUNKS; i++) {
-        const Chunk *chunk = &chunks[i];
-        if (!FrustumSeesBox(&view, chunk->box)) continue;
-        Vector2 origin = {chunk->box.min.x, chunk->box.min.z};
-        rlSetUniform(originLoc, &origin, RL_SHADER_UNIFORM_VEC2, 1);
+    for (int i = 0; i < GRID * GRID; i++) {
+        const Chunk *chunk = &chunks[i / GRID][i % GRID];
+        if (!chunk->vao) continue;
+        Vector3 origin = {(float)(chunk->x * CHUNK_SIZE) - eye.x, -eye.y, (float)(chunk->z * CHUNK_SIZE) - eye.z};
+        BoundingBox box = {{origin.x, origin.y + chunk->low, origin.z},
+                           {origin.x + CHUNK_SIZE, origin.y + chunk->high, origin.z + CHUNK_SIZE}};
+        if (!FrustumSeesBox(&view, box)) continue;
+        rlSetUniform(originLoc, &origin, RL_SHADER_UNIFORM_VEC3, 1);
         rlEnableVertexArray(chunk->vao);
         rlDrawVertexArrayElements(0, INDEX_COUNT, 0);
         drawn++;
@@ -208,9 +261,12 @@ int TerrainDraw(Vector3 eye, Color sky) {
 }
 
 void TerrainUnload(void) {
-    for (int i = 0; i < WORLD_CHUNKS * WORLD_CHUNKS; i++) {
-        rlUnloadVertexArray(chunks[i].vao);
-        rlUnloadVertexBuffer(chunks[i].vbo);
+    for (int i = 0; i < GRID * GRID; i++) {
+        Chunk *chunk = &chunks[i / GRID][i % GRID];
+        if (!chunk->vao) continue;
+        rlUnloadVertexArray(chunk->vao);
+        rlUnloadVertexBuffer(chunk->vbo);
+        *chunk = (Chunk){0};
     }
     rlUnloadVertexBuffer(sharedIndices);
     UnloadShader(shader);

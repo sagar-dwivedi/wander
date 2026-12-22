@@ -29,11 +29,9 @@ int main(void) {
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
     InitWindow(1280, 720, "Wander");
     DisableCursor(); // capture the mouse for looking around
-    rlSetClipPlanes(0.5, 1000); // haze hides everything further away
+    rlSetClipPlanes(0.5, VIEW_DISTANCE); // haze hides everything further away
 
     TerrainSeed(1); // change this number for a different world
-    TerrainLoad();
-
     float ground = TerrainHeight(0, 0);
     Camera3D camera = {
         .position = {0, ground + 30, 0},
@@ -43,8 +41,11 @@ int main(void) {
         .projection = CAMERA_PERSPECTIVE,
     };
 
+    TerrainLoad(camera.position);
+
     while (!WindowShouldClose()) { // Esc quits
         Fly(&camera);
+        TerrainUpdate(camera.position);
 
         BeginDrawing();
         ClearBackground(SKYBLUE);
@@ -52,7 +53,7 @@ int main(void) {
         int drawn = TerrainDraw(camera.position, SKYBLUE);
         EndMode3D();
         DrawText("WASD move, Shift faster, Space/Ctrl up/down, Esc quit", 10, 10, 20, BLACK);
-        DrawText(TextFormat("%d of %d chunks drawn", drawn, WORLD_CHUNKS * WORLD_CHUNKS), 10, 35, 20, BLACK);
+        DrawText(TextFormat("x %.0f  z %.0f  %d chunks drawn", camera.position.x, camera.position.z, drawn), 10, 35, 20, BLACK);
         DrawFPS(10, 60);
         EndDrawing();
     }

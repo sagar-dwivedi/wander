@@ -25,7 +25,7 @@ test: build/terrain-test
 
 build/terrain-test: tests/terrain_test.c src/terrain.c $(HDR) Makefile
 	@mkdir -p build
-	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined tests/terrain_test.c src/terrain.c -o $@ $(LDLIBS)
+	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined tests/terrain_test.c -o $@ $(LDLIBS)
 
 clean:
 	rm -rf build
