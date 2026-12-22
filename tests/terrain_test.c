@@ -12,17 +12,22 @@ static float Random(int limit) { return (float)GetRandomValue(-limit, limit); }
 
 static void TestHeights(void) {
     float low = INFINITY, high = -INFINITY;
+    int plains = 0, peaks = 0;
     TerrainSeed(1);
-    for (float x = -500; x < 500; x += 7.3f) {
-        for (float z = -500; z < 500; z += 7.3f) {
-            float h = TerrainHeight(x, z);
-            assert(h == TerrainHeight(x, z));
-            assert(fabsf(h - TerrainHeight(x + 0.01f, z)) < 0.1f); // no cliffs
+    for (float x = -6000; x < 6000; x += 47.3f) {
+        for (float z = -6000; z < 6000; z += 47.3f) {
+            float h = LandHeight(x, z);
+            assert(h == LandHeight(x, z));
+            assert(fabsf(h - LandHeight(x + 0.01f, z)) < 0.1f); // no sheer drops
             low = fminf(low, h);
             high = fmaxf(high, h);
+            plains += h > 3 && h < 25;
+            peaks += h > SNOW_LINE;
         }
     }
-    assert(low == 0 && high > 20); // both lakes and hills
+    printf("heights %.0f to %.0f\n", low, high);
+    assert(low < -15 && high > 150 && high < 400); // lakes and mountains, within what a vertex can store
+    assert(plains > 10000 && peaks > 500);
 
     // Heights follow the drawn triangles: corners, then the middle of the edge they share
     for (int i = 0; i < 2000; i++) {
@@ -45,7 +50,7 @@ static void TestSeeds(void) {
         float mean = 0, square = 0;
         TerrainSeed(s);
         for (int i = 0; i < SAMPLES * SAMPLES; i++) {
-            h[s][i] = LandHeight((i % SAMPLES) * 160 - 4000, (i / SAMPLES) * 160 - 4000);
+            h[s][i] = LandHeight((i % SAMPLES) * 1600 - 40000, (i / SAMPLES) * 1600 - 40000);
             mean += h[s][i] / (SAMPLES * SAMPLES);
         }
         for (int i = 0; i < SAMPLES * SAMPLES; i++) square += (h[s][i] - mean) * (h[s][i] - mean);

@@ -37,3 +37,8 @@ static float Blend(float x, float z, int mask) {
 
 float Noise(float x, float z) { return Blend(x, z, -1); }
 float NoiseRepeating(float x, float z, int period) { return Blend(x, z, period - 1); }
+
+float SmoothStep(float from, float to, float v) {
+    float t = Clamp((v - from) / (to - from), 0, 1);
+    return t * t * (3 - 2 * t);
+}

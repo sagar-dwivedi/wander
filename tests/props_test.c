@@ -22,7 +22,7 @@ int main(void) {
                 assert(TerrainBed(p.position.x, p.position.z) >= 3); // never in water
                 if (p.kind == PROP_TREE) {
                     trees++, here++;
-                    assert(p.size <= TREE_MAX_HEIGHT && TerrainBed(p.position.x, p.position.z) < 20);
+                    assert(p.size <= TREE_MAX_HEIGHT && TerrainBed(p.position.x, p.position.z) < TREE_LINE);
                     // Pushed out from any side, to just touching the trunk
                     float x = p.position.x + 0.1f, z = p.position.z - 0.2f;
                     Vector2 push = PropsPush(x, z, 0.35f);

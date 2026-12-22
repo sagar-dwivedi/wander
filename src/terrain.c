@@ -45,15 +45,47 @@ static int landOrigin, landShadowOrigin;
 
 void TerrainSeed(unsigned int seed) { NoiseSeed(seed); }
 
-// Height of the land, including lake beds below 0
+// Height of the land, including lake beds below 0. The offsets added to each
+// Noise call only make sure that no two of them line up.
 static float LandHeight(float x, float z) {
-    float height = 6, amplitude = 75, frequency = 1 / 220.0f;
-    for (int octave = 0; octave < 6; octave++) { // big hills first, then finer detail
-        height += amplitude * Noise(x * frequency + octave * 37.7f, z * frequency + octave * 91.3f);
-        amplitude *= 0.45f;
-        frequency *= 2;
+    // Bend the map, so nothing runs in straight or even waves
+    float bentX = x + 90 * Noise(x / 400 + 11.3f, z / 400 + 47.1f);
+    float bentZ = z + 90 * Noise(x / 400 + 83.7f, z / 400 + 29.9f);
+
+    // Large regions: lakes where this is low, mountains where it's high, plains between
+    float region = Noise(bentX / 1700 + 5.2f, bentZ / 1700 + 71.8f) + 0.35f * Noise(bentX / 700 + 61.4f, bentZ / 700 + 3.6f);
+    float mountains = SmoothStep(0.06f, 0.42f, region), lakes = SmoothStep(-0.16f, -0.36f, region);
+
+    float rough = 0.25f + 0.75f * SmoothStep(-0.3f, 0.3f, Noise(x / 900 + 19.1f, z / 900 + 88.2f)); // flat to rolling
+    float hills = 0, amplitude = 26, frequency = 1 / 260.0f;
+    for (int octave = 0; octave < 5; octave++) { // big hills first, then finer detail
+        hills += amplitude * Noise(x * frequency + octave * 37.7f, z * frequency + octave * 91.3f);
+        amplitude *= 0.42f;
+        frequency *= 2.03f;
     }
-    return height;
+    float height = 11 + hills * rough * (1 - 0.6f * lakes) - 32 * lakes;
+
+    if (mountains > 0) {
+        float ridges = 0, weight = 1;
+        amplitude = 1;
+        frequency = 1 / 620.0f;
+        for (int octave = 0; octave < 5; octave++) { // crests where the noise crosses zero
+            float n = 1 - 1.7f * fabsf(Noise(bentX * frequency + octave * 17.3f, bentZ * frequency + octave * 53.9f));
+            n *= n;
+            ridges += amplitude * n * weight;
+            weight = Clamp(n * 1.6f, 0, 1); // crests are rugged, valleys stay smooth
+            amplitude *= 0.45f;
+            frequency *= 2.07f;
+        }
+        height += mountains * (25 + 115 * ridges);
+    }
+
+    // Rivers wind along the line where another noise crosses zero, and end at the mountains
+    float distance = 1100 * fabsf(Noise(bentX / 1100 + 33.3f, bentZ / 1100 + 9.4f)); // roughly, in units
+    float valley = 0.9f * SmoothStep(130, 14, distance) * SmoothStep(0.35f, 0, mountains);
+    float channel = SmoothStep(26, 5, distance) * SmoothStep(0.2f, 0, mountains);
+    height = Lerp(height, fminf(height, 2.5f), valley);
+    return Lerp(height, fminf(height, -4), channel);
 }
 
 // Height on the triangle that is drawn at (x, z), so feet and ground agree exactly.
@@ -123,10 +155,11 @@ static const char *fragmentShader =
     "        color = finish(haze(water(waves, waveB.r, sun), position));\n"
     "        return;\n"
     "    }\n"
-    "    float h = land + (mid.r - 0.5) * 5.0 * smoothstep(1.0, 8.0, land);\n" // ragged edges between kinds of ground
+    "    float h = land + (mid.r - 0.5) * 5.0 * smoothstep(1.0, 8.0, land)\n" // ragged edges between kinds of ground
+    "                   + (wide.g - 0.5) * 40.0 * smoothstep(20.0, 60.0, land);\n"
     "    float rocky = 1.0 - smoothstep(0.70, 0.82, normal.y + (mid.g - 0.5) * 0.25);\n"
-    "    rocky = max(rocky, smoothstep(17.0, 23.0, h));\n"
-    "    float snowy = smoothstep(30.0, 34.0, h) * smoothstep(0.60, 0.75, normal.y);\n"
+    "    rocky = max(rocky, smoothstep(" TO_STRING(TREE_LINE) ".0 - 6.0, " TO_STRING(TREE_LINE) ".0 + 10.0, h));\n"
+    "    float snowy = smoothstep(" TO_STRING(SNOW_LINE) ".0 - 8.0, " TO_STRING(SNOW_LINE) ".0 + 8.0, h) * smoothstep(0.60, 0.75, normal.y);\n"
     "    vec3 grass = mix(vec3(0.045, 0.090, 0.020), vec3(0.135, 0.150, 0.045), smoothstep(0.3, 0.75, wide.r * 0.6 + mid.g * 0.4));\n"
     "    vec3 c = mix(vec3(0.44, 0.35, 0.21), grass, smoothstep(1.0, 3.0, h + (fine.r - 0.5) * 1.5));\n"
     "    c = mix(c, mix(vec3(0.13, 0.115, 0.10), vec3(0.23, 0.21, 0.185), mid.r), rocky);\n"
@@ -268,7 +301,7 @@ void TerrainLoad(Vector3 eye) {
     TraceLog(LOG_INFO, "TERRAIN: %d chunks built in %.0f ms", nearbyCount, (GetTime() - start) * 1000);
 }
 
-// ponytail: builds on the main thread, at 0.14 ms a chunk. Move to threads if chunks get much slower.
+// ponytail: builds on the main thread, at about 0.5 ms a chunk. Move to threads if chunks get much slower.
 void TerrainUpdate(Vector3 eye) { BuildNearby(eye, BUILD_SECONDS); }
 
 // Draws the chunks, trees and rocks that a view can see. Returns the number of chunks.

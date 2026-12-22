@@ -7,6 +7,9 @@
 #define VIEW_CHUNKS 15   // land is loaded this many chunks out
 #define VIEW_DISTANCE (VIEW_CHUNKS * CHUNK_SIZE) // haze is thick enough here to hide the edge
 
+#define TREE_LINE 62     // heights where trees give way to rock, and rock to snow
+#define SNOW_LINE 115
+
 void TerrainSeed(unsigned int seed);
 float TerrainHeight(float x, float z); // drawn surface: ground, or water at 0
 float TerrainBed(float x, float z);    // same, but the lake bed under water

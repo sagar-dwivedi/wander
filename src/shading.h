@@ -11,6 +11,7 @@
 #define TO_STRING(...) STRING(__VA_ARGS__)
 #define SUN_DIRECTION 0.600, 0.540, 0.590 // length 1
 #define SHADOW_RANGE 120 // units around the camera that have shadows
+#define SHADOW_DEPTH 500 // how far towards the sun something can be and still cast one
 
 typedef struct {
     Shader shader;
@@ -55,7 +56,7 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "    float lit = 0.0;\n" \
     "    for (int y = -1; y <= 1; y++)\n" \
     "        for (int x = -1; x <= 1; x++)\n" \
-    "            lit += step(q.z - 0.0003, textureLod(shadowMap, q.xy + vec2(x, y) * texel, 0.0).r);\n" \
+    "            lit += step(q.z - 0.09 / float(" TO_STRING(SHADOW_DEPTH) "), textureLod(shadowMap, q.xy + vec2(x, y) * texel, 0.0).r);\n" \
     "    return mix(lit / 9.0, 1.0, smoothstep(0.8, 1.0, edge));\n" \
     "}\n" \
     "vec3 lightOn(vec3 normal, float sun) {\n" \

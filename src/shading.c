@@ -6,7 +6,6 @@
 
 #define NOISE_SIZE 256
 #define SHADOW_SIZE 2048 // pixels per side
-#define SHADOW_DEPTH 300 // how far towards the sun something can be and still cast a shadow
 #define EYE_WRAP 4096.0f // every texture repeats a whole number of times in this distance
 
 static const Vector3 SUN = {SUN_DIRECTION};

@@ -11,17 +11,12 @@
 #define ROCK_SHOULDER_HEIGHT 0.5f
 #define ROCK_HEIGHT 0.75f
 #define ROCK_SUNK 0.15f
-#define BATCH_MAX 16384 // of each kind on screen
+#define BATCH_MAX 32768 // of each kind on screen; solid forest in view needs about 20000
 #define MESH_MAX 600    // vertices
 
 // --- Placement --------------------------------------------------------------
 
 static float Fraction(unsigned int bits) { return (bits & 1023) / 1024.0f; }
-
-static float SmoothStep(float from, float to, float v) {
-    float t = Clamp((v - from) / (to - from), 0, 1);
-    return t * t * (3 - 2 * t);
-}
 
 bool PropInCell(int cellX, int cellZ, Prop *prop) {
     unsigned int a = NoiseHash(cellX, cellZ, 1), b = NoiseHash(cellX, cellZ, 2);
@@ -39,7 +34,8 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
     bool steep = slopeX * slopeX + slopeZ * slopeZ > 0.5f; // about 35 degrees
 
     *prop = (Prop){.position = {x, y, z}, .turn = Fraction(a >> 20) * 2 * PI};
-    if (!steep && y < 20) {
+    treeChance *= SmoothStep(TREE_LINE, TREE_LINE - 25, y); // forests thin out higher up
+    if (!steep && y < TREE_LINE) {
         if (chance < treeChance) {
             prop->kind = PROP_TREE;
             prop->size = 7 + (TREE_MAX_HEIGHT - 7) * size;
