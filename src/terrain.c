@@ -1,6 +1,9 @@
 #include "terrain.h"
+#include "noise.h"
+#include "props.h"
 #include "raymath.h"
 #include "rlgl.h"
+#include "shading.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -22,6 +25,8 @@ typedef struct {
     unsigned int vao, vbo; // 0 until the slot is first used
     int x, z;              // which chunk is in this slot, counted in chunks
     float low, high;
+    Prop props[PROPS_PER_CHUNK];
+    int propCount;
 } Chunk;
 
 // The grid wraps around: chunk (x, z) always lives in slot (x % GRID, z % GRID).
@@ -35,36 +40,10 @@ static int nearbyCount;
 static unsigned int sharedIndices; // every chunk has the same triangles
 static Shader shader;
 static int mvpLoc, originLoc, skyLoc;
-static unsigned int worldSeed = 1;
 
-// --- Noise ------------------------------------------------------------------
+// --- Heights ----------------------------------------------------------------
 
-// Dot product of (dx, dz) with a pseudo-random direction fixed to a grid corner
-static float Corner(int ix, int iz, float dx, float dz) {
-    static const float dirs[8][2] = {
-        {1, 0}, {-1, 0}, {0, 1}, {0, -1},
-        {0.7071f, 0.7071f}, {-0.7071f, 0.7071f}, {0.7071f, -0.7071f}, {-0.7071f, -0.7071f},
-    };
-    unsigned int h = worldSeed ^ ((unsigned int)ix * 374761393u) ^ ((unsigned int)iz * 668265263u);
-    h = (h ^ (h >> 16)) * 0x85ebca6bu; // mix well, or similar seeds give related worlds
-    h = (h ^ (h >> 13)) * 0xc2b2ae35u;
-    h ^= h >> 16;
-    return dirs[h & 7][0] * dx + dirs[h & 7][1] * dz;
-}
-
-static float Smooth(float t) { return t * t * t * (t * (t * 6 - 15) + 10); }
-
-// Smooth 2D gradient noise, roughly -0.7 to 0.7
-static float Noise(float x, float z) {
-    float fx = floorf(x), fz = floorf(z);
-    int ix = (int)fx, iz = (int)fz;
-    float dx = x - fx, dz = z - fz, u = Smooth(dx);
-    float near = Lerp(Corner(ix, iz, dx, dz), Corner(ix + 1, iz, dx - 1, dz), u);
-    float far = Lerp(Corner(ix, iz + 1, dx, dz - 1), Corner(ix + 1, iz + 1, dx - 1, dz - 1), u);
-    return Lerp(near, far, Smooth(dz));
-}
-
-void TerrainSeed(unsigned int seed) { worldSeed = seed; }
+void TerrainSeed(unsigned int seed) { NoiseSeed(seed); }
 
 // Height of the land, including lake beds below 0
 static float LandHeight(float x, float z) {
@@ -95,9 +74,6 @@ float TerrainBed(float x, float z) { return TriangleHeight(x, z, -INFINITY); }
 
 // --- Shaders ----------------------------------------------------------------
 
-#define STRING(x) #x
-#define TO_STRING(x) STRING(x)
-
 static const char *vertexShader =
     "#version 330\n"
     "const int SIDE = " TO_STRING(CHUNK_SIZE) " + 1;\n"
@@ -121,8 +97,8 @@ static const char *fragmentShader =
     "in vec3 position;\n"
     "in float land;\n"
     "in vec2 normalXZ;\n"
-    "uniform vec3 sky;\n"
     "out vec4 color;\n"
+    SHADE_GLSL
     "void main() {\n"
     "    float h = land;\n"
     "    vec3 normal = normalize(vec3(normalXZ.x, sqrt(max(1.0 - dot(normalXZ, normalXZ), 0.0)), normalXZ.y));\n"
@@ -135,9 +111,7 @@ static const char *fragmentShader =
     "        c = mix(vec3(0.25, 0.58, 0.72), vec3(0.10, 0.30, 0.52), smoothstep(0.0, 14.0, -h));\n" // deeper is darker
     "        normal = vec3(0.0, 1.0, 0.0);\n"
     "    }\n"
-    "    float light = 0.4 + 0.6 * max(dot(normal, vec3(0.48, 0.72, 0.50)), 0.0);\n"
-    "    float d = length(position) * 2.3 / float" TO_STRING(VIEW_DISTANCE) ";\n" // 0.5% of the land shows through at VIEW_DISTANCE
-    "    color = vec4(mix(sky, c * light, exp(-d * d)), 1.0);\n"
+    "    color = vec4(shade(c, normal, position), 1.0);\n"
     "}\n";
 
 // --- Visibility -------------------------------------------------------------
@@ -200,6 +174,11 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
     chunk->z = chunkZ;
     chunk->low = low;
     chunk->high = high;
+    chunk->propCount = 0;
+    int cells = CHUNK_SIZE / PROP_CELL;
+    for (int z = 0; z < cells; z++)
+        for (int x = 0; x < cells; x++)
+            if (PropInCell(chunkX * cells + x, chunkZ * cells + z, &chunk->props[chunk->propCount])) chunk->propCount++;
     if (chunk->vao) {
         rlUpdateVertexBuffer(chunk->vbo, vertices, sizeof vertices, 0);
         return;
@@ -256,6 +235,7 @@ void TerrainLoad(Vector3 eye) {
     if (mvpLoc < 0 || originLoc < 0 || skyLoc < 0)
         TraceLog(LOG_FATAL, "TERRAIN: a shader did not compile, see the warnings above"); // exits
     sharedIndices = LoadIndices();
+    PropsLoad();
 
     nearbyCount = 0;
     for (int z = -VIEW_CHUNKS; z <= VIEW_CHUNKS; z++)
@@ -292,12 +272,18 @@ int TerrainDraw(Vector3 eye, Color sky) {
         Vector3 origin = {(float)(chunk->x * CHUNK_SIZE) - eye.x, -eye.y, (float)(chunk->z * CHUNK_SIZE) - eye.z};
         BoundingBox box = {{origin.x, origin.y + chunk->low, origin.z},
                            {origin.x + CHUNK_SIZE, origin.y + chunk->high, origin.z + CHUNK_SIZE}};
+        // Branches and rocks can reach past the land's own box
+        BoundingBox propBox = {Vector3SubtractValue(box.min, PROP_CELL / 2), Vector3AddValue(box.max, PROP_CELL / 2)};
+        propBox.max.y = box.max.y + TREE_MAX_HEIGHT;
+        if (!FrustumSeesBox(&view, propBox)) continue;
+        PropsQueue(chunk->props, chunk->propCount, eye);
         if (!FrustumSeesBox(&view, box)) continue;
         rlSetUniform(originLoc, &origin, RL_SHADER_UNIFORM_VEC3, 1);
         rlEnableVertexArray(chunk->vao);
         rlDrawVertexArrayElements(0, INDEX_COUNT, 0);
         drawn++;
     }
+    PropsDraw(mvp, skyColor);
     rlDisableVertexArray();
     rlDisableShader();
     return drawn;
@@ -311,6 +297,7 @@ void TerrainUnload(void) {
         rlUnloadVertexBuffer(chunk->vbo);
         *chunk = (Chunk){0};
     }
+    PropsUnload();
     rlUnloadVertexBuffer(sharedIndices);
     UnloadShader(shader);
 }

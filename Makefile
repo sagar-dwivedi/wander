@@ -20,8 +20,9 @@ build/wander-debug: $(SRC) $(HDR) Makefile
 	@mkdir -p build
 	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined $(SRC) -o $@ $(LDLIBS)
 
-test: build/terrain-test build/player-test
+test: build/terrain-test build/props-test build/player-test
 	./build/terrain-test
+	./build/props-test
 	./build/player-test
 
 # Each test includes the .c files it checks

@@ -1,9 +1,11 @@
 #include "player.h"
+#include "props.h"
 #include "raymath.h"
 #include "terrain.h"
 #include <math.h>
 
 #define EYE_HEIGHT 1.8f
+#define BODY_RADIUS 0.35f
 #define WALK_SPEED 7.0f // units per second
 #define RUN_SPEED 16.0f
 #define FLY_SPEED 40.0f
@@ -13,10 +15,15 @@
 #define FLOAT_DEPTH 1.0f // how deep the player's feet sink before they float
 #define WATER_SLOWDOWN 0.5f // share of speed lost when floating
 
+// Where feet come to rest: the ground, a rock, or partway into deep water
+static float Footing(float x, float z) {
+    return fmaxf(fmaxf(TerrainBed(x, z), PropsGround(x, z)), -FLOAT_DEPTH);
+}
+
 Player PlayerSpawn(void) {
     float x = 0;
     while (TerrainBed(x, 0) < 3) x += 10;
-    float eye = TerrainBed(x, 0) + EYE_HEIGHT;
+    float eye = Footing(x, 0) + EYE_HEIGHT;
     return (Player){
         .camera = {
             .position = {x, eye, 0},
@@ -46,9 +53,6 @@ static void Fly(Player *player, PlayerInput input, float seconds) {
     player->grounded = false;
 }
 
-// Where feet come to rest: the ground, or partway into deep water
-static float Footing(Vector3 position) { return fmaxf(TerrainBed(position.x, position.z), -FLOAT_DEPTH); }
-
 static void Walk(Player *player, PlayerInput input, float seconds) {
     Camera3D *camera = &player->camera;
     float speed = input.fast ? RUN_SPEED : WALK_SPEED;
@@ -58,11 +62,15 @@ static void Walk(Player *player, PlayerInput input, float seconds) {
     Vector3 step = Vector3Scale(Vector3Normalize(input.move), speed * seconds);
     UpdateCameraPro(camera, step, (Vector3){input.look.x, input.look.y, 0}, 0);
 
+    Vector2 push = PropsPush(camera->position.x, camera->position.z, BODY_RADIUS);
+    camera->position = Vector3Add(camera->position, (Vector3){push.x, 0, push.y});
+    camera->target = Vector3Add(camera->target, (Vector3){push.x, 0, push.y});
+
     if (player->grounded && input.jump) {
         player->riseSpeed = JUMP_SPEED;
         player->grounded = false;
     }
-    float footing = Footing(camera->position);
+    float footing = Footing(camera->position.x, camera->position.z);
     if (!player->grounded) {
         feet += (player->riseSpeed - GRAVITY * seconds / 2) * seconds; // same arc at any frame rate
         player->riseSpeed -= GRAVITY * seconds;

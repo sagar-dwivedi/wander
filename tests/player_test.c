@@ -1,6 +1,8 @@
 // Run with: make test
 #undef NDEBUG
 #include "../src/terrain.c"
+#include "../src/noise.c"
+#include "../src/props.c"
 #include "../src/player.c"
 #include <assert.h>
 #include <stdio.h>
@@ -36,19 +38,23 @@ int main(void) {
 
     // A long run: feet stay on the ground, or float in deep water, up and down every hill
     Player p = PlayerSpawn();
-    int floating = 0, dry = 0;
+    int floating = 0, dry = 0, bumped = 0;
     for (int i = 0; i < 40000; i++) {
         Vector3 before = p.camera.position;
         PlayerUpdate(&p, (PlayerInput){.move = {1, 1, 1}, .fast = true}, 1 / 60.0f);
         Vector3 now = p.camera.position;
         float bed = TerrainBed(now.x, now.z);
-        assert(p.grounded && fabsf(Feet(&p) - fmaxf(bed, -FLOAT_DEPTH)) < 0.001f);
+        assert(p.grounded && fabsf(Feet(&p) - Footing(now.x, now.z)) < 0.001f);
         assert(now.y > 0.7f); // eyes always above water
         float speed = Vector2Distance((Vector2){before.x, before.z}, (Vector2){now.x, now.z}) * 60;
+        Vector2 trunk = PropsPush(now.x, now.z, BODY_RADIUS - 0.01f);
+        assert(trunk.x == 0 && trunk.y == 0); // never inside a tree
+        trunk = PropsPush(now.x, now.z, 1);
+        if (trunk.x != 0 || trunk.y != 0) { bumped++; continue; } // brushing past one changes the speed
         if (bed > 1) dry++, assert(fabsf(speed - RUN_SPEED) < 0.2f);
         if (bed < -5) floating++, assert(fabsf(speed - RUN_SPEED * (1 - WATER_SLOWDOWN)) < 0.2f);
     }
-    assert(floating > 500 && dry > 500); // both were really tested
+    assert(floating > 500 && dry > 500 && bumped > 50); // all were really tested
 
     // Jumps while running up steep hills aren't cut short by the slope
     int uphill = 0;
@@ -62,7 +68,7 @@ int main(void) {
         run.jump = true;
         PlayerUpdate(&jumper, run, 1 / 60.0f);
         assert(!jumper.grounded && jumper.riseSpeed > 0);
-        assert(Feet(&jumper) >= Footing(jumper.camera.position) - 0.001f);
+        assert(Feet(&jumper) >= Footing(jumper.camera.position.x, jumper.camera.position.z) - 0.001f);
     }
     assert(uphill > 20);
 
@@ -75,7 +81,7 @@ int main(void) {
     PlayerUpdate(&p, (PlayerInput){0}, 0.1f);
     assert(!p.grounded && p.riseSpeed < 0);
     for (int i = 0; i < 100; i++) PlayerUpdate(&p, (PlayerInput){0}, 0.1f);
-    assert(p.grounded && fabsf(Feet(&p) - Footing(p.camera.position)) < 0.001f);
+    assert(p.grounded && fabsf(Feet(&p) - Footing(p.camera.position.x, p.camera.position.z)) < 0.001f);
 
     puts("player tests passed");
     return 0;

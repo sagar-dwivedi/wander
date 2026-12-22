@@ -1,6 +1,8 @@
 // Run with: make test
 #undef NDEBUG
 #include "../src/terrain.c" // the .c file, so chunk loading can be checked from inside
+#include "../src/noise.c"
+#include "../src/props.c"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
