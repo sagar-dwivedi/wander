@@ -20,12 +20,14 @@ build/wander-debug: $(SRC) $(HDR) Makefile
 	@mkdir -p build
 	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined $(SRC) -o $@ $(LDLIBS)
 
-test: build/terrain-test
+test: build/terrain-test build/player-test
 	./build/terrain-test
+	./build/player-test
 
-build/terrain-test: tests/terrain_test.c src/terrain.c $(HDR) Makefile
+# Each test includes the .c files it checks
+build/%-test: tests/%_test.c $(SRC) $(HDR) Makefile
 	@mkdir -p build
-	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined tests/terrain_test.c -o $@ $(LDLIBS)
+	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined $< -o $@ $(LDLIBS)
 
 clean:
 	rm -rf build

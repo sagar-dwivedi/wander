@@ -8,7 +8,8 @@
 #define VIEW_DISTANCE (VIEW_CHUNKS * CHUNK_SIZE) // haze is thick enough here to hide the edge
 
 void TerrainSeed(unsigned int seed);
-float TerrainHeight(float x, float z); // ground or water surface
+float TerrainHeight(float x, float z); // drawn surface: ground, or water at 0
+float TerrainBed(float x, float z);    // same, but the lake bed under water
 
 void TerrainLoad(Vector3 eye);   // needs an open window; call after TerrainSeed
 void TerrainUpdate(Vector3 eye); // call every frame; builds land as the eye moves

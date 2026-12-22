@@ -21,6 +21,14 @@ static void TestHeights(void) {
     }
     assert(low == 0 && high > 20); // both lakes and hills
 
+    // Heights follow the drawn triangles: corners, then the middle of the edge they share
+    for (int i = 0; i < 2000; i++) {
+        float x = Random(5000), z = Random(5000);
+        assert(TerrainBed(x, z) == LandHeight(x, z));
+        assert(fabsf(TerrainBed(x + 0.5f, z + 0.5f) - (LandHeight(x + 1, z) + LandHeight(x, z + 1)) / 2) < 0.001f);
+        assert(TerrainHeight(x, z) == fmaxf(LandHeight(x, z), 0));
+    }
+
     // Still smooth a very long way from the start
     for (float x = 1000000; x < 1000500; x += 0.25f)
         assert(fabsf(TerrainHeight(x, -x) - TerrainHeight(x + 0.25f, -x)) < 0.6f);

@@ -77,7 +77,21 @@ static float LandHeight(float x, float z) {
     return height;
 }
 
-float TerrainHeight(float x, float z) { return fmaxf(LandHeight(x, z), 0); }
+// Height on the triangle that is drawn at (x, z), so feet and ground agree exactly.
+// Points lower than the floor are raised to it first, as the vertex shader does for water.
+static float TriangleHeight(float x, float z, float floor) {
+    float fx = floorf(x), fz = floorf(z), u = x - fx, v = z - fz;
+    float b = fmaxf(LandHeight(fx + 1, fz), floor), c = fmaxf(LandHeight(fx, fz + 1), floor);
+    if (u + v <= 1) {
+        float a = fmaxf(LandHeight(fx, fz), floor);
+        return a + (b - a) * u + (c - a) * v;
+    }
+    float d = fmaxf(LandHeight(fx + 1, fz + 1), floor);
+    return d + (c - d) * (1 - u) + (b - d) * (1 - v);
+}
+
+float TerrainHeight(float x, float z) { return TriangleHeight(x, z, 0); }
+float TerrainBed(float x, float z) { return TriangleHeight(x, z, -INFINITY); }
 
 // --- Shaders ----------------------------------------------------------------
 
