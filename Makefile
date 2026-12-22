@@ -4,7 +4,7 @@ LDLIBS := -L$(RAYLIB)/lib -lraylib
 SRC := $(wildcard src/*.c)
 HDR := $(wildcard src/*.h)
 
-.PHONY: all run debug test clean install
+.PHONY: all run debug test clean install sounds
 all: build/wander
 debug: build/wander-debug
 
@@ -20,10 +20,11 @@ build/wander-debug: $(SRC) $(HDR) Makefile
 	@mkdir -p build
 	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined $(SRC) -o $@ $(LDLIBS)
 
-test: build/terrain-test build/props-test build/player-test
+test: build/terrain-test build/props-test build/player-test build/sound-test
 	./build/terrain-test
 	./build/props-test
 	./build/player-test
+	./build/sound-test
 
 # Each test includes the .c files it checks
 build/%-test: tests/%_test.c $(SRC) $(HDR) Makefile
@@ -43,6 +44,14 @@ install: $(SRC) $(HDR) Info.plist assets/Wander.icns Makefile
 	install -m 644 assets/Wander.icns $(APP)/Contents/Resources/Wander.icns
 	codesign --force --sign - $(APP)
 	touch $(APP) # so Finder notices a changed icon
+
+# Writes each sound in turn to build/sounds.wav, to listen to without playing
+sounds: build/sound-demo
+	./build/sound-demo
+
+build/sound-demo: tools/sound_demo.c $(SRC) $(HDR) Makefile
+	@mkdir -p build
+	$(CC) $(CFLAGS) -O2 $< -o $@ $(LDLIBS)
 
 clean:
 	rm -rf build

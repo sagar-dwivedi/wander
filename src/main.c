@@ -1,6 +1,7 @@
 #include "player.h"
 #include "raylib.h"
 #include "rlgl.h"
+#include "sound.h"
 #include "terrain.h"
 #include <math.h>
 
@@ -34,13 +35,17 @@ int main(void) {
     TerrainSeed(1); // change this number for a different world
     Player player = PlayerSpawn();
     TerrainLoad(player.camera.position);
+    SoundLoad();
+    bool muted = false;
 
     bool showStats = false;
 
     while (!WindowShouldClose()) { // Esc quits
         if (IsKeyPressed(KEY_F3)) showStats = !showStats;
+        if (IsKeyPressed(KEY_M)) SetMasterVolume((muted = !muted) ? 0 : 1);
         if (IsKeyPressed(KEY_F)) player.flying = !player.flying;
         PlayerUpdate(&player, ReadInput(), fminf(GetFrameTime(), LONGEST_FRAME));
+        SoundUpdate(&player, GetFrameTime());
         Vector3 eye = player.camera.position;
         TerrainUpdate(eye);
 
@@ -49,8 +54,8 @@ int main(void) {
         BeginMode3D(player.camera);
         int drawn = TerrainDraw(eye);
         EndMode3D();
-        DrawText(player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, Esc quit"
-                               : "Walking: WASD move, Shift run, Space jump, F fly, Esc quit", 10, 10, 20, BLACK);
+        DrawText(player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, M mute, Esc quit"
+                               : "Walking: WASD move, Shift run, Space jump, F fly, M mute, Esc quit", 10, 10, 20, BLACK);
         if (showStats) {
             DrawText(TextFormat("x %.0f  z %.0f  %d chunks drawn", eye.x, eye.z, drawn), 10, 35, 20, BLACK);
             DrawFPS(10, 60);
@@ -58,6 +63,7 @@ int main(void) {
         EndDrawing();
     }
 
+    SoundUnload();
     TerrainUnload();
     CloseWindow();
     return 0;

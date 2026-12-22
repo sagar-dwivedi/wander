@@ -1,0 +1,454 @@
+#include "sound.h"
+#include "noise.h"
+#include "props.h"
+#include "raymath.h"
+#include "terrain.h"
+#include <math.h>
+#include <stdatomic.h>
+
+#define STEP_LENGTH 0.9f // units walked between footsteps
+#define RUN_STEP_LENGTH 1.7f
+#define LISTEN_EVERY 0.25f // seconds between looking around for water and trees
+
+// --- Passed from the game to the audio thread -------------------------------
+
+enum { WIND, WATER, BIRDS, LEAVES, INSECTS, LEVELS };
+
+static _Atomic float wanted[LEVELS], stepLoudness;
+static atomic_int stepGround;
+static atomic_uint stepCount;
+
+void SoundSetAmbience(Ambience a) {
+    const float level[LEVELS] = {a.wind, a.water, a.birds, a.leaves, a.insects};
+    for (int i = 0; i < LEVELS; i++) atomic_store(&wanted[i], level[i]);
+}
+
+void SoundStep(Ground ground, float loudness) {
+    atomic_store(&stepGround, ground);
+    atomic_store(&stepLoudness, loudness);
+    atomic_fetch_add(&stepCount, 1);
+}
+
+// --- Building blocks (audio thread only) ------------------------------------
+
+static unsigned int randomState = 0x9e3779b9u;
+
+static float Random01(void) { // xorshift
+    randomState ^= randomState << 13;
+    randomState ^= randomState >> 17;
+    randomState ^= randomState << 5;
+    return (randomState >> 8) / 16777216.0f;
+}
+
+static float Hiss(void) { return Random01() * 2 - 1; }
+static float Between(float low, float high) { return low + (high - low) * Random01(); }
+static float Pitch(float low, float high) { return low * powf(high / low, Random01()); } // even by ear
+
+// A filter that rings around one pitch. damping near 0 whistles, near 2 is broad.
+typedef struct { float low, band; } Filter;
+
+static float BandPass(Filter *f, float input, float hertz, float damping) {
+    float step = 2 * sinf(PI * fminf(hertz, 7000) / SOUND_RATE);
+    f->low += step * f->band;
+    f->band += step * (input - f->low - damping * f->band);
+    return f->band;
+}
+
+// Keeps what changes more slowly than "hertz"
+static float LowPass(float *state, float input, float hertz) {
+    float share = 1 - expf(-2 * PI * hertz / SOUND_RATE);
+    return *state += (input - *state) * share;
+}
+
+// A level that wanders smoothly between random values
+typedef struct { float now, to, wait; } Drift;
+
+static float Wander(Drift *d, float shortest, float longest, float speed) {
+    if ((d->wait -= 1.0f / SOUND_RATE) < 0) d->wait = Between(shortest, longest), d->to = Random01();
+    return d->now += (d->to - d->now) * speed / SOUND_RATE;
+}
+
+// --- Bubbles: what running water and splashes are made of --------------------
+
+#define BUBBLES 48
+
+typedef struct { float phase, hertz, rise, level, fade, left, right; } Bubble;
+static Bubble bubbles[BUBBLES];
+static int nextBubble;
+
+static void NewBubble(float low, float high, float level) {
+    float hertz = Pitch(low, high), pan = Random01();
+    float damping = 0.043f * hertz + 0.0014f * hertz * sqrtf(hertz); // small bubbles die faster
+    bubbles[nextBubble] = (Bubble){
+        .hertz = hertz,
+        .rise = 1 + damping * 0.1f / SOUND_RATE, // pitch climbs as it surfaces
+        .level = level * Between(0.2f, 1),
+        .fade = expf(-damping / SOUND_RATE),
+        .left = 1 - pan,
+        .right = pan,
+    };
+    nextBubble = (nextBubble + 1) % BUBBLES;
+}
+
+static void Bubbles(float *left, float *right) {
+    for (int i = 0; i < BUBBLES; i++) {
+        Bubble *b = &bubbles[i];
+        if (b->level < 0.0002f) continue;
+        b->phase = fmodf(b->phase + 2 * PI * b->hertz / SOUND_RATE, 2 * PI);
+        float v = sinf(b->phase) * b->level;
+        *left += v * b->left, *right += v * b->right;
+        b->hertz *= b->rise;
+        b->level *= b->fade;
+    }
+}
+
+// --- Birds ------------------------------------------------------------------
+
+typedef enum { WHISTLER, TRILLER, WARBLER, DOVE, BIRD_KINDS } BirdKind;
+
+#define SINGERS 3
+
+typedef struct {
+    BirdKind kind;
+    int notes;                  // still to sing, including this one
+    float time, length, gap;    // seconds
+    float from, to, warble, warbleRate, phase, home;
+    float left, right, muffle, far, heard; // distance softens and dulls
+} Singer;
+
+static Singer singers[SINGERS];
+
+static void NewNote(Singer *s) {
+    s->time = 0;
+    switch (s->kind) {
+        case WHISTLER: // a few clear, level whistles
+            s->from = s->home * (Random01() < 0.5f ? 1 : 0.84f), s->to = s->from * Between(0.96f, 1.02f);
+            s->length = Between(0.22f, 0.45f), s->gap = Between(0.08f, 0.2f), s->warble = 0;
+            break;
+        case TRILLER: // the same quick downward chip over and over
+            s->from = s->home * 1.25f, s->to = s->home * 0.8f;
+            s->length = 0.028f, s->gap = 0.034f, s->warble = 0;
+            break;
+        case WARBLER: // a tumbling phrase
+            s->from = s->home * Between(0.7f, 1.4f), s->to = s->from * Between(0.65f, 1.5f);
+            s->length = Between(0.04f, 0.13f), s->gap = Between(0.01f, 0.06f);
+            s->warble = Random01() < 0.5f ? s->from * 0.12f : 0, s->warbleRate = Between(25, 60);
+            break;
+        default: // a low soft coo
+            s->from = s->home, s->to = s->home * 0.9f;
+            s->length = Between(0.25f, 0.5f), s->gap = 0.18f, s->warble = 18, s->warbleRate = 14;
+            break;
+    }
+}
+
+static void NewSong(Singer *s) {
+    static const float low[BIRD_KINDS] = {2400, 3600, 2200, 520}, high[BIRD_KINDS] = {3800, 5200, 4200, 680};
+    static const int fewest[BIRD_KINDS] = {2, 9, 6, 3}, most[BIRD_KINDS] = {4, 18, 14, 5};
+    BirdKind kind = (BirdKind)(Random01() * BIRD_KINDS);
+    float far = Random01(), pan = Between(0.1f, 0.9f), loud = 0.11f * (1 - far * 0.85f) * (kind == DOVE ? 0.55f : 1);
+    *s = (Singer){
+        .kind = kind,
+        .notes = fewest[kind] + (int)(Random01() * (most[kind] - fewest[kind])),
+        .home = Pitch(low[kind], high[kind]),
+        .left = loud * (1 - pan),
+        .right = loud * pan,
+        .muffle = 9000 - 6800 * far,
+        .far = far,
+    };
+    NewNote(s);
+}
+
+static float Sing(Singer *s) {
+    float v = 0;
+    if (s->time < s->length) {
+        float t = s->time / s->length;
+        float hertz = Lerp(s->from, s->to, t * t * (3 - 2 * t)) + s->warble * sinf(2 * PI * s->warbleRate * s->time);
+        s->phase = fmodf(s->phase + 2 * PI * hertz / SOUND_RATE, 2 * PI);
+        float shape = fminf(1, fminf(t, 1 - t) * 5); // soft start and end
+        v = (sinf(s->phase) + 0.12f * sinf(2 * s->phase) + 0.04f * sinf(3 * s->phase)) * shape * shape * (3 - 2 * shape);
+    }
+    if ((s->time += 1.0f / SOUND_RATE) >= s->length + s->gap && --s->notes > 0) NewNote(s);
+    return LowPass(&s->heard, v, s->muffle);
+}
+
+// --- Footsteps --------------------------------------------------------------
+
+typedef struct {
+    float thud, thudHertz;              // the weight of the foot
+    float scuff, scuffHertz, scuffBand; // soft brushing noise
+    float grains, grainLow, grainHigh;  // crackles per second, and their pitches
+    float grainLevel, length;           // seconds
+    float echo;
+} StepSound;
+
+static const StepSound stepSounds[GROUND_KINDS] = {
+    //                thud  Hz   scuff  Hz  band  grains  low   high  level length echo
+    [GROUND_GRASS] = {0.20f, 90, 0.16f, 1500, 1.4f, 220, 1800, 5500, 0.10f, 0.20f, 0.10f},
+    [GROUND_LEAVES] = {0.14f, 80, 0.10f, 2500, 1.5f, 420, 1500, 6500, 0.17f, 0.24f, 0.15f},
+    [GROUND_SAND] = {0.22f, 75, 0.30f, 900, 1.6f, 900, 900, 2800, 0.04f, 0.22f, 0.05f},
+    [GROUND_ROCK] = {0.26f, 130, 0.22f, 2400, 0.7f, 60, 2000, 6000, 0.12f, 0.09f, 0.55f},
+    [GROUND_SNOW] = {0.18f, 70, 0.20f, 1100, 0.9f, 1100, 700, 3500, 0.11f, 0.28f, 0.05f},
+    [GROUND_WATER] = {0.18f, 85, 0.34f, 1800, 1.7f, 90, 1200, 4000, 0.05f, 0.36f, 0.25f},
+};
+
+typedef struct {
+    float time, level, thudPhase, nextGrain;
+    Filter scuff;
+    bool splashed;
+} Foot;
+
+#define GRAINS 16
+
+typedef struct { Filter filter; float hertz, level, fade; } Grain;
+
+static struct {
+    unsigned int heard;
+    Ground ground;
+    Foot feet[2]; // heel, then toe a moment later
+    Grain grains[GRAINS];
+    int nextGrain;
+} steps;
+
+static void NewStep(void) {
+    steps.ground = atomic_load(&stepGround);
+    float level = atomic_load(&stepLoudness) * Between(0.8f, 1.2f); // no two alike
+    steps.feet[0] = (Foot){.level = level};
+    steps.feet[1] = (Foot){.level = level * 0.65f, .time = -Between(0.06f, 0.11f)};
+}
+
+static float Footstep(void) {
+    const StepSound *s = &stepSounds[steps.ground];
+    float v = 0;
+    for (int i = 0; i < 2; i++) {
+        Foot *f = &steps.feet[i];
+        float t = f->time;
+        if (f->level <= 0 || t >= s->length) continue;
+        f->time += 1.0f / SOUND_RATE;
+        if (t < 0) continue; // the toe hasn't landed yet
+
+        float fade = 1 - t / s->length;
+        f->thudPhase += 2 * PI * s->thudHertz * (1 - 2 * t) / SOUND_RATE;
+        v += sinf(f->thudPhase) * s->thud * f->level * expf(-t * 45) * fminf(t * 500, 1);
+        v += BandPass(&f->scuff, Hiss(), s->scuffHertz, s->scuffBand) * s->scuff * f->level * fminf(t * 120, 1) * fade * fade * fade;
+
+        if ((f->nextGrain -= 1.0f / SOUND_RATE) < 0 && t < s->length * 0.8f) {
+            f->nextGrain = -logf(1 - Random01()) / s->grains; // irregular, like real crunching
+            steps.grains[steps.nextGrain] = (Grain){
+                .hertz = Pitch(s->grainLow, s->grainHigh),
+                .level = s->grainLevel * f->level * Random01() * Random01() * 4 * fade,
+                .fade = expf(-1 / (Between(0.0015f, 0.006f) * SOUND_RATE)),
+            };
+            steps.nextGrain = (steps.nextGrain + 1) % GRAINS;
+        }
+        if (steps.ground == GROUND_WATER && !f->splashed) {
+            f->splashed = true;
+            for (int b = 0; b < 14; b++) NewBubble(350, 2600, 0.07f * f->level);
+        }
+    }
+    for (int i = 0; i < GRAINS; i++) {
+        Grain *g = &steps.grains[i];
+        if (g->level < 0.0005f) continue;
+        v += BandPass(&g->filter, Hiss(), g->hertz, 0.5f) * g->level;
+        g->level *= g->fade;
+    }
+    return v;
+}
+
+// --- Echo -------------------------------------------------------------------
+
+// Delay lines that feed back into themselves (a Schroeder reverb)
+typedef struct { float buffer[2048]; int at; float damped; } Delay;
+
+static float Echo(Delay *d, int length, float input) {
+    float out = d->buffer[d->at];
+    d->damped += (out - d->damped) * 0.4f; // high pitches die first
+    float back = input + d->damped * 0.78f;
+    d->buffer[d->at] = fabsf(back) < 1e-7f ? 0 : back; // tiny values are slow to compute
+    if (++d->at >= length) d->at = 0;
+    return out;
+}
+
+// --- Mixing -----------------------------------------------------------------
+
+static struct {
+    float level[LEVELS]; // follow the wanted levels gently
+    Drift gust, flutter, lap, stream;
+    float windA[2], windB[2], rumble;
+    Filter whistle[2], rustle[2], lapping, rush;
+    float nextBubble, nextSong, chirpTime[2];
+    Delay echo[4];
+} mix;
+
+void SoundRender(float *stereo, unsigned int frames) {
+    const float dt = 1.0f / SOUND_RATE;
+    float to[LEVELS];
+    for (int i = 0; i < LEVELS; i++) to[i] = atomic_load(&wanted[i]);
+    unsigned int heard = atomic_load(&stepCount);
+    if (heard != steps.heard) steps.heard = heard, NewStep();
+
+    for (unsigned int i = 0; i < frames; i++) {
+        for (int k = 0; k < LEVELS; k++) {
+            mix.level[k] += (to[k] - mix.level[k]) * dt * 1.5f;
+            if (mix.level[k] < 1e-5f && to[k] == 0) mix.level[k] = 0;
+        }
+        float out[2] = {0, 0}, send = 0;
+
+        // Wind: a deep body, a faint whistle in strong gusts, and leaves rustling
+        float gust = Wander(&mix.gust, 1.5f, 5, 0.7f);
+        float flutter = Wander(&mix.flutter, 0.02f, 0.09f, 40);
+        for (int c = 0; c < 2; c++) { // each ear hears its own
+            float body = LowPass(&mix.windA[c], Hiss(), 35 + 170 * gust * (c ? 1.1f : 0.9f)); // mostly rumble
+            body = LowPass(&mix.windB[c], body, 450);
+            float air = Hiss() * (0.0015f + 0.012f * gust * gust); // the thin hiss on top
+            float whistle = BandPass(&mix.whistle[c], Hiss(), (c ? 610 : 540) + 500 * gust, 0.12f);
+            float rustle = BandPass(&mix.rustle[c], Hiss(), c ? 4300 : 3700, 1.1f);
+            out[c] += mix.level[WIND] * 0.45f * (body * (0.5f + 7 * gust * gust * gust) + air + whistle * gust * gust * gust * 0.010f);
+            out[c] += mix.level[LEAVES] * rustle * (0.012f + 0.09f * gust * gust) * (0.3f + 1.4f * flutter * flutter);
+        }
+
+        // Water: bubbles over a soft rush, with waves that lap and fall back
+        if (mix.level[WATER] > 0) {
+            float flow = Wander(&mix.stream, 0.3f, 1.2f, 3);
+            if ((mix.nextBubble -= dt) < 0) {
+                mix.nextBubble = -logf(1 - Random01()) / (30 + 220 * flow * mix.level[WATER]);
+                NewBubble(500, 4200, 0.06f * mix.level[WATER] * mix.level[WATER]);
+            }
+            float lap = Wander(&mix.lap, 1.2f, 3.5f, 1.4f);
+            float rush = BandPass(&mix.rush, Hiss(), 1100, 1.6f) * 0.026f + LowPass(&mix.rumble, Hiss(), 180) * 0.11f;
+            float wave = BandPass(&mix.lapping, Hiss(), 350 + 700 * lap, 1.3f) * 0.05f * lap * lap * lap;
+            out[0] += mix.level[WATER] * 1.4f * (rush + wave);
+            out[1] += mix.level[WATER] * 1.4f * (rush + wave * 0.8f);
+        }
+        Bubbles(&out[0], &out[1]);
+
+        // Crickets: short trains of pulses, one on each side
+        if (mix.level[INSECTS] > 0) {
+            for (int c = 0; c < 2; c++) {
+                // Wrapped, or the float grows too big to advance. Whole waves fit 0.62 s, so no click.
+                float t = mix.chirpTime[c] = fmodf(mix.chirpTime[c] + dt * (c ? 1.13f : 1), 0.62f);
+                if (t < 0.14f && fmodf(t, 0.035f) < 0.018f)
+                    out[c] += sinf(2 * PI * (c ? 4650 : 4200) * t) * 0.012f * mix.level[INSECTS] * sinf(PI * fmodf(t, 0.035f) / 0.018f);
+            }
+        }
+
+        if (mix.level[BIRDS] > 0.02f && (mix.nextSong -= dt * mix.level[BIRDS]) < 0) {
+            mix.nextSong = Between(0.4f, 2.8f);
+            for (int b = 0; b < SINGERS; b++)
+                if (singers[b].notes <= 0) { NewSong(&singers[b]); break; }
+        }
+        for (int b = 0; b < SINGERS; b++) {
+            if (singers[b].notes <= 0) continue;
+            float v = Sing(&singers[b]);
+            out[0] += v * singers[b].left, out[1] += v * singers[b].right;
+            send += v * (singers[b].left + singers[b].right) * (0.3f + singers[b].far);
+        }
+
+        float step = Footstep();
+        out[0] += step, out[1] += step;
+        send += step * stepSounds[steps.ground].echo;
+
+        float a = Echo(&mix.echo[0], 1557, send), b = Echo(&mix.echo[1], 1617, send);
+        float c = Echo(&mix.echo[2], 1891, send), d = Echo(&mix.echo[3], 1999, send);
+        out[0] += (a + c) * 0.18f;
+        out[1] += (b + d) * 0.18f;
+
+        stereo[2 * i] = tanhf(out[0]); // loud moments are rounded off, not clipped
+        stereo[2 * i + 1] = tanhf(out[1]);
+    }
+}
+
+// --- What is around the player ----------------------------------------------
+
+// Trees in the cells around a point, from 0 (open) to 1 (forest)
+static float Forest(float x, float z, int reach) {
+    int cx = (int)floorf(x / PROP_CELL), cz = (int)floorf(z / PROP_CELL), trees = 0;
+    for (int dz = -reach; dz <= reach; dz++)
+        for (int dx = -reach; dx <= reach; dx++) {
+            Prop p;
+            trees += PropInCell(cx + dx, cz + dz, &p) && PropIsTree(p.kind);
+        }
+    return Clamp(trees / ((2 * reach + 1) * (2 * reach + 1) * 0.6f), 0, 1);
+}
+
+Ground SoundGroundAt(float x, float z) {
+    float h = TerrainBed(x, z);
+    if (PropsGround(x, z) > h) return GROUND_ROCK; // standing on a rock or log
+    if (h < 0) return GROUND_WATER;
+    if (h < 2.5f) return GROUND_SAND;
+    if (h > SNOW_LINE) return GROUND_SNOW;
+    float slopeX = TerrainBed(x + 1, z) - h, slopeZ = TerrainBed(x, z + 1) - h;
+    if (h > TREE_LINE || slopeX * slopeX + slopeZ * slopeZ > 0.5f) return GROUND_ROCK;
+    return Forest(x, z, 1) > 0.3f ? GROUND_LEAVES : GROUND_GRASS;
+}
+
+Ambience SoundAmbience(Vector3 eye, float speed) {
+    // Closest water in a few rings around the player
+    float water = 0;
+    static const float rings[] = {3, 10, 22, 40};
+    for (int r = 0; r < 4 && water == 0; r++)
+        for (int a = 0; a < 8; a++)
+            if (TerrainBed(eye.x + rings[r] * cosf(a * PI / 4), eye.z + rings[r] * sinf(a * PI / 4)) < 0) water = 1 - r * 0.25f;
+
+    float above = eye.y - TerrainHeight(eye.x, eye.z);
+    float forest = Forest(eye.x, eye.z, 2);
+    float wind = 0.18f + 0.55f * SmoothStep(20, 150, eye.y) + 0.5f * SmoothStep(20, 160, speed) + 0.2f * SmoothStep(5, 40, above);
+    float birds = (0.25f + 0.75f * forest) * SmoothStep(TREE_LINE + 20, TREE_LINE - 20, eye.y) * SmoothStep(60, 10, above);
+    float near = SmoothStep(25, 4, above); // the small sounds don't carry up into the air
+    float meadow = SmoothStep(2.5f, 5, eye.y) * SmoothStep(TREE_LINE, TREE_LINE - 30, eye.y) * (1 - forest);
+    return (Ambience){
+        .wind = Clamp(wind * (1 - 0.4f * forest), 0, 1),
+        .water = water * SmoothStep(30, 5, above),
+        .birds = birds,
+        .leaves = forest * near,
+        .insects = meadow * near,
+    };
+}
+
+// --- Following the player ---------------------------------------------------
+
+static AudioStream stream;
+static Vector3 lastPosition;
+static float walked, sinceListen = LISTEN_EVERY;
+static bool wasGrounded = true;
+
+static void Callback(void *buffer, unsigned int frames) { SoundRender(buffer, frames); }
+
+void SoundLoad(void) {
+    InitAudioDevice();
+    if (!IsAudioDeviceReady()) return; // raylib has already logged why
+    stream = LoadAudioStream(SOUND_RATE, 32, 2);
+    SetAudioStreamCallback(stream, Callback);
+    PlayAudioStream(stream);
+}
+
+void SoundUnload(void) {
+    if (!IsAudioDeviceReady()) return;
+    UnloadAudioStream(stream);
+    CloseAudioDevice();
+}
+
+void SoundUpdate(const Player *player, float seconds) {
+    Vector3 at = player->camera.position;
+    float moved = Vector2Distance((Vector2){at.x, at.z}, (Vector2){lastPosition.x, lastPosition.z});
+    float speed = seconds > 0 && moved < 20 ? moved / seconds : 0; // a big jump is not movement
+    lastPosition = at;
+
+    if ((sinceListen += seconds) >= LISTEN_EVERY) {
+        sinceListen = 0;
+        SoundSetAmbience(SoundAmbience(at, player->flying ? speed : 0));
+    }
+
+    if (player->flying || !player->grounded) {
+        wasGrounded = player->flying; // switching to walking in mid-air still lands
+        walked = 0;
+        return;
+    }
+    bool landed = !wasGrounded;
+    wasGrounded = true;
+    bool running = speed > 10;
+    walked += speed > 0 ? moved : 0;
+    if (landed || walked > (running ? RUN_STEP_LENGTH : STEP_LENGTH)) {
+        walked = 0;
+        SoundStep(SoundGroundAt(at.x, at.z), landed ? 1.6f : running ? 1.0f : 0.65f);
+    }
+}

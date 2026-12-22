@@ -1,0 +1,45 @@
+// Run with: make sounds
+#include "raylib.h"
+#include "../src/grass.c"
+#include "../src/noise.c"
+#include "../src/props.c"
+#include "../src/shading.c"
+#include "../src/sound.c"
+#include "../src/terrain.c"
+#include <stdio.h>
+
+#define SECONDS 62
+
+static float samples[SECONDS * SOUND_RATE * 2];
+static int filled;
+
+static void Play(float seconds) {
+    unsigned int frames = (unsigned int)(seconds * SOUND_RATE);
+    SoundRender(samples + 2 * filled, frames);
+    filled += frames;
+}
+
+int main(void) {
+    static const struct { const char *name; Ambience ambience; } places[] = {
+        {"wind on a mountain", {.wind = 1}},
+        {"lake shore", {.water = 1, .wind = 0.2f}},
+        {"forest", {.birds = 1, .leaves = 1, .wind = 0.15f}},
+        {"meadow", {.insects = 1, .birds = 0.4f, .wind = 0.3f}},
+    };
+    for (int i = 0; i < 4; i++) {
+        printf("%2d s  %s\n", filled / SOUND_RATE, places[i].name);
+        SoundSetAmbience(places[i].ambience);
+        Play(10);
+    }
+    SoundSetAmbience((Ambience){0});
+    Play(4);
+    static const char *grounds[GROUND_KINDS] = {"grass", "fallen leaves", "sand", "rock", "snow", "water"};
+    for (int g = 0; g < GROUND_KINDS; g++) {
+        printf("%2d s  steps on %s\n", filled / SOUND_RATE, grounds[g]);
+        for (int n = 0; n < 5; n++) SoundStep((Ground)g, 0.8f), Play(0.55f);
+        Play(0.25f);
+    }
+    static short pcm[SECONDS * SOUND_RATE * 2];
+    for (int i = 0; i < filled * 2; i++) pcm[i] = (short)(samples[i] * 32767);
+    return ExportWave((Wave){filled, SOUND_RATE, 16, 2, pcm}, "build/sounds.wav") ? 0 : 1;
+}
