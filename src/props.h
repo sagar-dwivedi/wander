@@ -16,6 +16,7 @@ typedef struct {
     Vector3 position;
     float size; // a tree's height, a log's length, or the radius of a rock or bush
     float turn; // radians
+    float tilt; // a log's rise per unit along it, to lie on a slope; 0 for the rest
     PropKind kind;
 } Prop;
 

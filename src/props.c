@@ -50,8 +50,11 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
                 prop->kind = PROP_LOG;
                 prop->size = 3.5f + 3.5f * size;
                 float dx = cosf(prop->turn) * prop->size / 2, dz = sinf(prop->turn) * prop->size / 2;
-                // A log doesn't tilt, so it needs level ground
-                if (fabsf(TerrainBed(x + dx, z + dz) - TerrainBed(x - dx, z - dz)) > 0.6f) return false;
+                // Lies from one end to the other, unless a hump or hollow would leave it buried or in the air
+                float one = TerrainBed(x - dx, z - dz), other = TerrainBed(x + dx, z + dz), middle = (one + other) / 2;
+                if (fminf(one, other) < 1 || fabsf(middle - y) > 0.6f) return false; // nor with an end in water
+                prop->position.y = middle;
+                prop->tilt = (other - one) / prop->size;
                 return true;
             }
             // Broadleaf trees grow in the lowlands, in their own stands
@@ -115,7 +118,7 @@ float PropsGround(float x, float z) {
                 float along = dx * cosf(p.turn) + dz * sinf(p.turn), across = dz * cosf(p.turn) - dx * sinf(p.turn);
                 float r = LOG_RADIUS * p.size;
                 if (fabsf(along) < p.size / 2 && fabsf(across) < r)
-                    top = fmaxf(top, p.position.y + r * 0.7f + sqrtf(r * r - across * across));
+                    top = fmaxf(top, p.position.y + along * p.tilt + r * 0.7f + sqrtf(r * r - across * across));
             } else if (p.kind == PROP_ROCK) {
                 float d = hypotf(dx, dz) / p.size;
                 if (d >= 1) continue;
@@ -150,7 +153,7 @@ Vector2 PropsPush(float x, float z, float radius) {
 typedef enum { BARK, LEAF, STONE, BUSH, BROAD, DEADWOOD } Surface;
 
 typedef struct { float x, y, z, surface; } MeshVertex;
-typedef struct { Vector3 position; float size, turn; } Instance; // position is relative to the camera
+typedef struct { Vector3 position; float size, turn, tilt; } Instance; // position is relative to the camera
 
 typedef struct {
     unsigned int mesh;
@@ -168,7 +171,7 @@ static const char *propVertexShader =
     "#version 330\n"
     "layout(location = 0) in vec4 vertex;\n"
     "layout(location = 1) in vec4 place;\n"
-    "layout(location = 2) in float turn;\n"
+    "layout(location = 2) in vec2 turnTilt;\n"
     "uniform mat4 mvp;\n"
     "uniform float time;\n"
     "uniform float wind;\n"
@@ -177,7 +180,7 @@ static const char *propVertexShader =
     "flat out float surface;\n"
     "flat out float tint;\n"
     "void main() {\n"
-    "    float s = sin(turn), c = cos(turn);\n"
+    "    float turn = turnTilt.x, s = sin(turn), c = cos(turn);\n"
     "    vec3 v = vec3(vertex.x * c - vertex.z * s, vertex.y, vertex.x * s + vertex.z * c);\n"
     "    shape = v * place.w;\n"
     "    position = place.xyz + shape;\n"
@@ -186,6 +189,7 @@ static const char *propVertexShader =
     "        position.xz += bend * (vec2(0.82, 0.57) * (sin(time * 1.1 + turn) + 0.6)\n"
     "                              + vec2(-0.57, 0.82) * 0.4 * sin(time * 1.7 + turn * 3.0));\n" // and a little across the wind
     "    }\n"
+    "    position.y += vertex.x * turnTilt.y * place.w;\n" // a shear: a log lying along its x follows the slope
     "    surface = vertex.w;\n"
     "    tint = fract(turn * 7.3);\n" // no two quite the same shade
     "    gl_Position = mvp * vec4(position, 1.0);\n"
@@ -372,7 +376,7 @@ void PropsLoad(void) {
             rlEnableVertexAttribute(0);
             batch->instances[pass] = rlLoadVertexBuffer(NULL, bytes, true);
             rlSetVertexAttribute(1, 4, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, position)); // and size
-            rlSetVertexAttribute(2, 1, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, turn));
+            rlSetVertexAttribute(2, 2, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, turn)); // and tilt
             for (int a = 1; a <= 2; a++) {
                 rlEnableVertexAttribute(a);
                 rlSetVertexAttributeDivisor(a, 1); // one per prop, not per vertex
@@ -389,7 +393,7 @@ void PropsQueue(const Prop *props, int count, Vector3 eye) {
         PropKind kind = props[i].kind;
         if ((kind == PROP_BUSH || kind == PROP_LOG) && distance > SMALL_RANGE * SMALL_RANGE) continue;
         Batch *batch = &batches[kind][distance > DETAIL_RANGE * DETAIL_RANGE];
-        if (batch->count < batch->capacity) batch->queue[batch->count++] = (Instance){at, props[i].size, props[i].turn};
+        if (batch->count < batch->capacity) batch->queue[batch->count++] = (Instance){at, props[i].size, props[i].turn, props[i].tilt};
     }
 }
 

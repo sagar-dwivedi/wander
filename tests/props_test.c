@@ -11,7 +11,7 @@
 
 int main(void) {
     TerrainSeed(1);
-    int count[PROP_KINDS] = {0}, young = 0, forests = 0, clearings = 0;
+    int count[PROP_KINDS] = {0}, tilted = 0, young = 0, forests = 0, clearings = 0;
     for (int blockZ = -40; blockZ < 40; blockZ++) {
         for (int blockX = -40; blockX < 40; blockX++) {
             int here = 0;
@@ -36,8 +36,12 @@ int main(void) {
                 } else if (p.kind == PROP_LOG) { // can be stood on all along its length
                     float dx = cosf(p.turn) * p.size * 0.4f, dz = sinf(p.turn) * p.size * 0.4f;
                     float top = p.position.y + LOG_RADIUS * p.size * 1.69f;
-                    assert(PropsGround(p.position.x + dx, p.position.z + dz) >= top);
-                    assert(PropsGround(p.position.x - dx, p.position.z - dz) >= top);
+                    assert(PropsGround(p.position.x + dx, p.position.z + dz) >= top + p.tilt * p.size * 0.4f);
+                    assert(PropsGround(p.position.x - dx, p.position.z - dz) >= top - p.tilt * p.size * 0.4f);
+                    for (int end = -1; end <= 1; end += 2) // both ends rest on the ground
+                        assert(fabsf(p.position.y + p.tilt * end * p.size / 2 -
+                                     TerrainBed(p.position.x + dx * 1.25f * end, p.position.z + dz * 1.25f * end)) < 0.01f);
+                    tilted += fabsf(p.tilt) * p.size > 0.6f;
                 } else if (p.kind == PROP_ROCK) {
                     assert(PropsGround(p.position.x, p.position.z) >= p.position.y + ROCK_HEIGHT * p.size - 0.001f);
                 }
@@ -51,6 +55,8 @@ int main(void) {
            count[PROP_PINE], count[PROP_BROADLEAF], count[PROP_DEAD], count[PROP_LOG], count[PROP_ROCK], count[PROP_BUSH], young, forests, clearings);
     assert(trees > 10000 && count[PROP_ROCK] > 5000 && count[PROP_BUSH] > 5000 && forests > 200 && clearings > 1000);
     assert(count[PROP_PINE] > count[PROP_BROADLEAF] && count[PROP_BROADLEAF] > trees / 20);
+    printf("%d of the logs lie on slopes\n", tilted);
+    assert(tilted > count[PROP_LOG] / 10);
     assert(count[PROP_DEAD] > trees / 50 && count[PROP_LOG] > trees / 100 && young > trees / 10);
 
     // Shade lies under trees, and neighbouring chunks agree along their shared edge
