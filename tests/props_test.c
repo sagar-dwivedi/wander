@@ -15,6 +15,7 @@ int main(void) {
     for (int blockZ = -40; blockZ < 40; blockZ++) {
         for (int blockX = -40; blockX < 40; blockX++) {
             int here = 0;
+            static float slimmest = 2, broadest = 0;
             for (int i = 0; i < 64; i++) { // one chunk's worth of cells
                 int cx = blockX * 8 + i % 8, cz = blockZ * 8 + i / 8;
                 Prop p, again;
@@ -23,6 +24,9 @@ int main(void) {
                 assert(CellAt(p.position.x) == cx && CellAt(p.position.z) == cz); // or collision would miss it
                 assert(TerrainBed(p.position.x, p.position.z) >= 3); // never in water
                 count[p.kind]++;
+                assert(p.width >= 0.75f && p.width <= 1.25f && (p.kind != PROP_LOG || p.width == 1));
+                if (p.kind != PROP_LOG) slimmest = fminf(slimmest, p.width), broadest = fmaxf(broadest, p.width);
+                assert(!(blockX == 39 && i == 63) || (slimmest < 0.8f && broadest > 1.2f));
                 if (PropIsTree(p.kind)) {
                     here++;
                     young += p.size < 7;
@@ -32,7 +36,7 @@ int main(void) {
                     float x = p.position.x + 0.1f, z = p.position.z - 0.2f;
                     Vector2 push = PropsPush(x, z, 0.35f);
                     float d = hypotf(x + push.x - p.position.x, z + push.y - p.position.z);
-                    assert(fabsf(d - (TrunkRadius(p.kind) * p.size + 0.35f)) < 0.01f);
+                    assert(fabsf(d - (TrunkRadius(p.kind) * p.size * p.width + 0.35f)) < 0.01f);
                 } else if (p.kind == PROP_LOG) { // can be stood on all along its length
                     float dx = cosf(p.turn) * p.size * 0.4f, dz = sinf(p.turn) * p.size * 0.4f;
                     float top = p.position.y + LOG_RADIUS * p.size * 1.69f;

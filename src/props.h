@@ -17,6 +17,7 @@ typedef struct {
     float size; // a tree's height, a log's length, or the radius of a rock or bush
     float turn; // radians
     float tilt; // a log's rise per unit along it, to lie on a slope; 0 for the rest
+    float width; // how broad for its size, so no two trees or rocks match; 1 for a log
     PropKind kind;
 } Prop;
 

@@ -345,7 +345,7 @@ static int DrawVisible(Matrix mvp, Vector3 eye, bool shadow) {
         BoundingBox box = {{origin.x, origin.y + chunk->low, origin.z},
                            {origin.x + CHUNK_SIZE, origin.y + chunk->high, origin.z + CHUNK_SIZE}};
         // Branches and rocks can reach past the land's own box
-        BoundingBox propBox = {Vector3SubtractValue(box.min, PROP_CELL / 2.0f), Vector3AddValue(box.max, PROP_CELL / 2.0f)};
+        BoundingBox propBox = {Vector3SubtractValue(box.min, PROP_CELL), Vector3AddValue(box.max, PROP_CELL)};
         propBox.max.y = box.max.y + TREE_MAX_HEIGHT;
         if (!FrustumSeesBox(&view, propBox)) continue;
         PropsQueue(chunk->props, chunk->propCount, eye);

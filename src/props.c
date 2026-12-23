@@ -40,7 +40,8 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
     float slopeX = TerrainBed(x + 1, z) - y, slopeZ = TerrainBed(x, z + 1) - y;
     bool steep = slopeX * slopeX + slopeZ * slopeZ > 0.5f; // about 35 degrees
 
-    *prop = (Prop){.position = {x, y, z}, .turn = Fraction(a >> 20) * 2 * PI};
+    *prop = (Prop){.position = {x, y, z}, .turn = Fraction(a >> 20) * 2 * PI,
+                   .width = 0.75f + 0.5f * Fraction(NoiseHash(cellX, cellZ, 5))};
     treeChance *= SmoothStep(TREE_LINE, TREE_LINE - 25, y); // forests thin out higher up
     if (!steep && y < TREE_LINE) {
         if (chance < treeChance) {
@@ -48,6 +49,7 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
             float type = Fraction(c), age = Fraction(c >> 10);
             if (type < 0.05f) { // fallen
                 prop->kind = PROP_LOG;
+                prop->width = 1;
                 prop->size = 3.5f + 3.5f * size;
                 float dx = cosf(prop->turn) * prop->size / 2, dz = sinf(prop->turn) * prop->size / 2;
                 // Lies from one end to the other, unless a hump or hollow would leave it buried or in the air
@@ -61,7 +63,7 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
             float broad = SmoothStep(32, 10, y) * SmoothStep(-0.15f, 0.2f, Noise(x / 90 + 200, z / 90 + 200));
             prop->kind = type < 0.09f ? PROP_DEAD : Fraction(c >> 20) < broad ? PROP_BROADLEAF : PROP_PINE;
             prop->size = age < 0.18f ? 3 + 3 * size : 7 + (TREE_MAX_HEIGHT - 7) * size; // some are young
-            prop->position.y -= TrunkRadius(prop->kind) * prop->size; // no gap under the trunk on a slope
+            prop->position.y -= TrunkRadius(prop->kind) * prop->size * prop->width; // no gap under the trunk on a slope
             return true;
         }
         if (chance > treeChance + 0.1f) return false;
@@ -89,7 +91,7 @@ void PropsCanopy(int chunkX, int chunkZ, unsigned char *out) {
         for (int cx = -1; cx <= CELLS; cx++) {
             Prop p;
             if (!PropInCell(chunkX * CELLS + cx, chunkZ * CELLS + cz, &p) || !PropIsTree(p.kind)) continue;
-            float reach = p.size * (p.kind == PROP_BROADLEAF ? 0.55f : p.kind == PROP_PINE ? 0.45f : 0.12f);
+            float reach = p.size * p.width * (p.kind == PROP_BROADLEAF ? 0.55f : p.kind == PROP_PINE ? 0.45f : 0.12f);
             float darkest = p.kind == PROP_DEAD ? 90 : 255;
             float x = p.position.x - chunkX * CHUNK_SIZE, z = p.position.z - chunkZ * CHUNK_SIZE;
             for (int pz = (int)fmaxf(ceilf(z - reach), 0); pz <= (int)floorf(z + reach) && pz < SIDE_POINTS; pz++) {
@@ -120,7 +122,7 @@ float PropsGround(float x, float z) {
                 if (fabsf(along) < p.size / 2 && fabsf(across) < r)
                     top = fmaxf(top, p.position.y + along * p.tilt + r * 0.7f + sqrtf(r * r - across * across));
             } else if (p.kind == PROP_ROCK) {
-                float d = hypotf(dx, dz) / p.size;
+                float d = hypotf(dx, dz) / (p.size * p.width);
                 if (d >= 1) continue;
                 float h = d < ROCK_SHOULDER ? Lerp(ROCK_HEIGHT, ROCK_SHOULDER_HEIGHT, d / ROCK_SHOULDER)
                                             : Lerp(ROCK_SHOULDER_HEIGHT, 0, (d - ROCK_SHOULDER) / (1 - ROCK_SHOULDER));
@@ -138,7 +140,7 @@ Vector2 PropsPush(float x, float z, float radius) {
             Prop p;
             if (!PropInCell(cx, cz, &p) || !PropIsTree(p.kind)) continue;
             float dx = x + push.x - p.position.x, dz = z + push.y - p.position.z;
-            float d = hypotf(dx, dz), reach = TrunkRadius(p.kind) * p.size + radius;
+            float d = hypotf(dx, dz), reach = TrunkRadius(p.kind) * p.size * p.width + radius;
             if (d >= reach) continue;
             if (d < 0.001f) dx = d = 0.001f; // dead centre: any way out will do
             push.x += dx / d * (reach - d);
@@ -153,7 +155,7 @@ Vector2 PropsPush(float x, float z, float radius) {
 typedef enum { BARK, LEAF, STONE, BUSH, BROAD, DEADWOOD } Surface;
 
 typedef struct { float x, y, z, surface; } MeshVertex;
-typedef struct { Vector3 position; float size, turn, tilt; } Instance; // position is relative to the camera
+typedef struct { Vector3 position; float size, turn, tilt, width; } Instance; // position is relative to the camera
 
 typedef struct {
     unsigned int mesh;
@@ -171,7 +173,7 @@ static const char *propVertexShader =
     "#version 330\n"
     "layout(location = 0) in vec4 vertex;\n"
     "layout(location = 1) in vec4 place;\n"
-    "layout(location = 2) in vec2 turnTilt;\n"
+    "layout(location = 2) in vec3 turnTiltWidth;\n"
     "uniform mat4 mvp;\n"
     "uniform float time;\n"
     "uniform float wind;\n"
@@ -180,8 +182,9 @@ static const char *propVertexShader =
     "flat out float surface;\n"
     "flat out float tint;\n"
     "void main() {\n"
-    "    float turn = turnTilt.x, s = sin(turn), c = cos(turn);\n"
+    "    float turn = turnTiltWidth.x, s = sin(turn), c = cos(turn);\n"
     "    vec3 v = vec3(vertex.x * c - vertex.z * s, vertex.y, vertex.x * s + vertex.z * c);\n"
+    "    v.xz *= turnTiltWidth.z;\n" // broader or slimmer
     "    shape = v * place.w;\n"
     "    position = place.xyz + shape;\n"
     "    if (vertex.w < 1.5 || (vertex.w > 3.5 && vertex.w < 4.5)) {\n" // wind bends trees, most at the top
@@ -189,7 +192,7 @@ static const char *propVertexShader =
     "        position.xz += bend * (vec2(0.82, 0.57) * (sin(time * 1.1 + turn) + 0.6)\n"
     "                              + vec2(-0.57, 0.82) * 0.4 * sin(time * 1.7 + turn * 3.0));\n" // and a little across the wind
     "    }\n"
-    "    position.y += vertex.x * turnTilt.y * place.w;\n" // a shear: a log lying along its x follows the slope
+    "    position.y += vertex.x * turnTiltWidth.y * place.w;\n" // a shear: a log lying along its x follows the slope
     "    surface = vertex.w;\n"
     "    tint = fract(turn * 7.3);\n" // no two quite the same shade
     "    gl_Position = mvp * vec4(position, 1.0);\n"
@@ -376,7 +379,7 @@ void PropsLoad(void) {
             rlEnableVertexAttribute(0);
             batch->instances[pass] = rlLoadVertexBuffer(NULL, bytes, true);
             rlSetVertexAttribute(1, 4, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, position)); // and size
-            rlSetVertexAttribute(2, 2, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, turn)); // and tilt
+            rlSetVertexAttribute(2, 3, RL_FLOAT, false, sizeof(Instance), offsetof(Instance, turn)); // tilt and width
             for (int a = 1; a <= 2; a++) {
                 rlEnableVertexAttribute(a);
                 rlSetVertexAttributeDivisor(a, 1); // one per prop, not per vertex
@@ -393,7 +396,7 @@ void PropsQueue(const Prop *props, int count, Vector3 eye) {
         PropKind kind = props[i].kind;
         if ((kind == PROP_BUSH || kind == PROP_LOG) && distance > SMALL_RANGE * SMALL_RANGE) continue;
         Batch *batch = &batches[kind][distance > DETAIL_RANGE * DETAIL_RANGE];
-        if (batch->count < batch->capacity) batch->queue[batch->count++] = (Instance){at, props[i].size, props[i].turn, props[i].tilt};
+        if (batch->count < batch->capacity) batch->queue[batch->count++] = (Instance){at, props[i].size, props[i].turn, props[i].tilt, props[i].width};
     }
 }
 
