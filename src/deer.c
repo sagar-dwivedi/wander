@@ -19,8 +19,15 @@
 #define STRIDE 0.7f          // how far a hoof travels under the body while planted
 #define STANCE 0.75f         // share of a step cycle each hoof is on the ground
 #define DEER_VERTICES 1500   // room for one deer's shape
+#define FLEE 18.0f           // faster than the player can run
+#define APART 1.6f           // how close herd mates stand
+// How far off a deer notices someone: farther if it can see them, and if they make noise
+#define SEES 30.0f
+#define HEARS 10.0f          // the blind spot behind: 60 degrees
+#define PER_SPEED 3.5f       // extra distance for each unit a second the player moves
+#define BOLT 0.6f            // runs when they come this share of that distance
 
-typedef enum { GRAZE, LOOK, STROLL } Mood;
+typedef enum { GRAZE, LOOK, STROLL, WATCH, FLEEING } Mood;
 
 typedef struct {
     float x, z, heading;  // heading in radians from +x towards +z
@@ -29,6 +36,9 @@ typedef struct {
     float gait;           // 0 standing to 1 walking, so legs settle when it stops
     float head;           // 0 up to 1 down at the grass
     float left;           // seconds before doing something else
+    float run;            // 0 to 1, how far into a bounding run
+    float tail;           // 0 down to 1 up, showing white
+    float delay;          // seconds before a startled deer gets going
     float turning;        // radians per second while walking
     unsigned int random;
     Mood mood;
@@ -42,6 +52,9 @@ typedef struct {
 } Herd;
 
 static Herd herds[HERDS];
+
+// The player, as the deer sense them
+static struct { float x, z, height, speed; } threat;
 
 static float Roll(unsigned int *state) { // xorshift, 0 to 1
     *state ^= *state << 13, *state ^= *state >> 17, *state ^= *state << 5;
@@ -127,29 +140,132 @@ static void Decide(Deer *d) {
 
 static float Ease(float from, float to, float rate, float seconds) { return from + (to - from) * (1 - expf(-rate * seconds)); }
 
-static void Live(Deer *d, const Herd *herd, float seconds) {
-    if ((d->left -= seconds) <= 0) Decide(d);
-    d->head = Ease(d->head, d->mood == GRAZE, 2.5f, seconds);
-    d->gait = Ease(d->gait, d->mood == STROLL, 4, seconds);
-    if (d->mood != STROLL || d->head > 0.3f) return; // lifts its head before setting off
+// How near the player is, and how near they may come before this deer notices
+static float Sense(const Deer *d, float *notice) {
+    float dx = threat.x - d->x, dz = threat.z - d->z, flat = hypotf(dx, dz);
+    bool seen = cosf(d->heading) * dx + sinf(d->heading) * dz > -0.866f * flat; // a dot product: all but 60 degrees behind
+    *notice = (seen ? SEES : HEARS) + PER_SPEED * fminf(threat.speed, 16);
+    return hypotf(flat, threat.height);
+}
 
-    float turn = d->turning;
-    float homeX = herd->homeX - d->x, homeZ = herd->homeZ - d->z;
-    float aside = cosf(d->heading) * homeZ - sinf(d->heading) * homeX; // positive if home is to the right
-    if (homeX * homeX + homeZ * homeZ > ROAM * ROAM) turn = aside > 0 ? 0.9f : -0.9f;
-    if (!Open(d->x + cosf(d->heading) * 3, d->z + sinf(d->heading) * 3)) turn = d->turning < 0 ? -1.8f : 1.8f;
-    d->heading += turn * seconds;
+// One bolts, and the rest of the herd follows a moment later
+static void Startle(Herd *herd) {
+    for (int k = 0; k < herd->count; k++) {
+        Deer *d = &herd->deer[k];
+        if (d->mood == FLEEING) continue;
+        d->mood = FLEEING;
+        d->left = 4 + 2 * Roll(&d->random);
+        d->delay = 0.5f * Roll(&d->random);
+    }
+}
 
-    float x = d->x + cosf(d->heading) * WALK * seconds, z = d->z + sinf(d->heading) * WALK * seconds;
-    if (!Open(x, z)) return; // stays put and keeps turning
+// Turns towards a heading, no faster than rate
+static void TurnTo(Deer *d, float heading, float rate, float seconds) {
+    float off = remainderf(heading - d->heading, 2 * PI);
+    d->heading += Clamp(off, -rate * seconds, rate * seconds);
+}
+
+// The way away from the player that isn't blocked, trying ever wider to each side.
+// In thick cover there may be no clear run, so a clear next few steps will do.
+static float Escape(const Deer *d) {
+    float away = atan2f(d->z - threat.z, d->x - threat.x);
+    for (float reach = 7; reach >= 1.75f; reach /= 2) {
+        for (int i = 0; i < 11; i++) {
+            float a = away + (i + 1) / 2 * (i % 2 ? 0.5f : -0.5f);
+            if (Open(d->x + cosf(a) * reach, d->z + sinf(a) * reach) && Open(d->x + cosf(a) * reach / 2, d->z + sinf(a) * reach / 2)) return a;
+        }
+    }
+    return away + PI; // cornered: break back past them
+}
+
+static bool Move(Deer *d, float speed, float seconds) {
+    float x = d->x + cosf(d->heading) * speed * seconds, z = d->z + sinf(d->heading) * speed * seconds;
+    if (!Open(x, z)) return false;
     d->x = x, d->z = z;
-    d->phase = fmodf(d->phase + seconds * WALK * STANCE / (STRIDE * d->size), 1); // so planted hooves don't slide
+    return true;
+}
+
+static void Live(Deer *d, Herd *herd, float seconds) {
+    float notice, distance = Sense(d, &notice);
+    if (d->mood != FLEEING) {
+        if (distance < notice * BOLT) {
+            Startle(herd);
+            d->delay = 0;
+        } else if (distance < notice) {
+            d->mood = WATCH;
+            d->left = 3; // keeps watching a while after they back off
+        }
+    }
+
+    d->left -= seconds;
+    if (d->left <= 0) {
+        if (d->mood == FLEEING && distance < notice + 20) d->left = 1; // not safe yet
+        else if (d->mood == FLEEING) {
+            d->mood = LOOK, d->left = 3;
+            herd->homeX = d->x, herd->homeZ = d->z; // settles where it ended up
+        } else if (d->mood == WATCH) d->mood = LOOK, d->left = 2;
+        else Decide(d);
+    }
+
+    bool running = d->mood == FLEEING && (d->delay -= seconds) <= 0;
+    d->head = Ease(d->head, d->mood == GRAZE ? 1 : d->mood == FLEEING ? 0.2f : 0, d->mood >= WATCH ? 8 : 2.5f, seconds);
+    d->tail = Ease(d->tail, d->mood == FLEEING, 10, seconds);
+    d->run = Ease(d->run, running, 8, seconds);
+    d->gait = Ease(d->gait, d->mood == STROLL || running, 4, seconds);
+
+    if (running) {
+        TurnTo(d, Escape(d), 6, seconds);
+        d->phase = fmodf(d->phase + seconds * 2.4f, 1);
+        float speed = FLEE * d->run; // gathers itself for a moment
+        bool moved = Move(d, speed, seconds);
+        for (int i = 2; i < 12 && !moved; i++) { // something in the way: swerve at once
+            float swerve = i / 2 * (i % 2 ? 0.5f : -0.5f);
+            d->heading += swerve;
+            if (!(moved = Move(d, speed, seconds))) d->heading -= swerve;
+        }
+    } else if (d->mood == WATCH) {
+        float towards = atan2f(threat.z - d->z, threat.x - d->x);
+        if (fabsf(remainderf(towards - d->heading, 2 * PI)) > 0.9f) TurnTo(d, towards, 0.8f, seconds); // keeps them in view
+    } else if (d->mood == STROLL && d->head < 0.3f) { // lifts its head before setting off
+        float turn = d->turning;
+        float homeX = herd->homeX - d->x, homeZ = herd->homeZ - d->z;
+        float aside = cosf(d->heading) * homeZ - sinf(d->heading) * homeX; // positive if home is to the right
+        if (homeX * homeX + homeZ * homeZ > ROAM * ROAM) turn = aside > 0 ? 0.9f : -0.9f;
+        if (!Open(d->x + cosf(d->heading) * 3, d->z + sinf(d->heading) * 3)) turn = d->turning < 0 ? -1.8f : 1.8f;
+        d->heading += turn * seconds;
+        if (Move(d, WALK, seconds)) // otherwise stays put and keeps turning
+            d->phase = fmodf(d->phase + seconds * WALK * STANCE / (STRIDE * d->size), 1); // so planted hooves don't slide
+    }
+}
+
+// Herd mates step apart rather than stand inside each other
+static void Space(Herd *herd) {
+    for (int i = 0; i < herd->count; i++) {
+        for (int k = i + 1; k < herd->count; k++) {
+            Deer *a = &herd->deer[i], *b = &herd->deer[k];
+            float dx = b->x - a->x, dz = b->z - a->z, d = hypotf(dx, dz);
+            if (d >= APART) continue;
+            float share = d > 0.01f ? (APART - d) / 2 / d : 0;
+            if (d <= 0.01f) dx = 1, share = APART / 2;
+            if (Open(a->x - dx * share, a->z - dz * share)) a->x -= dx * share, a->z -= dz * share;
+            if (Open(b->x + dx * share, b->z + dz * share)) b->x += dx * share, b->z += dz * share;
+        }
+    }
 }
 
 void DeerUpdate(Vector3 eye, float seconds) {
+    static Vector3 last;
+    float moved = hypotf(eye.x - last.x, eye.z - last.z);
+    last = eye;
+    threat.x = eye.x, threat.z = eye.z;
+    threat.height = fmaxf(eye.y - TerrainHeight(eye.x, eye.z) - 2, 0); // flying high is no danger
+    threat.speed = seconds > 0 && moved < 20 ? moved / seconds : 0; // a big jump is not movement
+
     WakeAndSleep(eye);
-    for (int i = 0; i < HERDS; i++)
+    for (int i = 0; i < HERDS; i++) {
         for (int k = 0; k < herds[i].count; k++) Live(&herds[i].deer[k], &herds[i], seconds);
+        Space(&herds[i]);
+    }
 }
 
 // --- Shape ------------------------------------------------------------------
@@ -189,14 +305,15 @@ static void Beam(Body *b, Vector3 from, Vector3 to, float fromRadius, float toRa
 }
 
 // How far ahead of its hip a hoof is, and how high it is lifted, at this point of the cycle
-static void Step(float phase, float *ahead, float *lift) {
-    if (phase < STANCE) {
-        *ahead = STRIDE * (0.5f - phase / STANCE); // planted: the body passes over it
+static void Step(float phase, float run, float *ahead, float *lift) {
+    float stance = Lerp(STANCE, 0.35f, run), stride = Lerp(STRIDE, 1.1f, run);
+    if (phase < stance) {
+        *ahead = stride * (0.5f - phase / stance); // planted: the body passes over it
         *lift = 0;
     } else {
-        float t = (phase - STANCE) / (1 - STANCE);
-        *ahead = STRIDE * (t - 0.5f);
-        *lift = 0.12f * sinf(t * PI);
+        float t = (phase - stance) / (1 - stance);
+        *ahead = stride * (t - 0.5f);
+        *lift = Lerp(0.12f, 0.3f, run) * sinf(t * PI);
     }
 }
 
@@ -209,14 +326,16 @@ static int Shape(const Deer *d, Vector3 eye, DeerVertex *out) {
     b.forward = Vector3Normalize((Vector3){cosine * 0.8f * s, front - back, sine * 0.8f * s});
     b.right = (Vector3){-sine, 0, cosine};
     b.up = Vector3CrossProduct(b.right, b.forward);
-    b.origin = (Vector3){d->x - eye.x, (front + back) / 2 - eye.y, d->z - eye.z};
+    float hop = d->run * 0.3f * fmaxf(sinf(2 * PI * d->phase), 0) * s; // a run leaves the ground
+    b.origin = (Vector3){d->x - eye.x, (front + back) / 2 + hop - eye.y, d->z - eye.z};
 
     // Trunk of the body: rump, hips, belly, chest, breast
     Beam(&b, Place(&b, -0.62f, 0.82f, 0), Place(&b, -0.48f, 0.80f, 0), 0, 0.19f, PALE);
     Beam(&b, Place(&b, -0.48f, 0.80f, 0), Place(&b, -0.05f, 0.76f, 0), 0.19f, 0.22f, COAT);
     Beam(&b, Place(&b, -0.05f, 0.76f, 0), Place(&b, 0.36f, 0.79f, 0), 0.22f, 0.23f, COAT);
     Beam(&b, Place(&b, 0.36f, 0.79f, 0), Place(&b, 0.54f, 0.80f, 0), 0.23f, 0, COAT);
-    Beam(&b, Place(&b, -0.58f, 0.88f, 0), Place(&b, -0.70f, 0.72f, 0), 0.06f, 0, PALE); // tail
+    float tailX = Lerp(-0.70f, -0.72f, d->tail), tailY = Lerp(0.72f, 1.14f, d->tail); // raised as a warning
+    Beam(&b, Place(&b, -0.58f, 0.88f, 0), Place(&b, tailX, tailY, 0), Lerp(0.06f, 0.11f, d->tail), 0, PALE);
 
     // Neck and head, swinging down to graze
     float tilt = Lerp(56, -58, d->head) * DEG2RAD;
@@ -240,16 +359,19 @@ static int Shape(const Deer *d, Vector3 eye, DeerVertex *out) {
         Beam(&b, bend, Place(&b, pollX - 0.14f, pollY + 0.48f, 0.25f * side), 0.018f, 0, HORN);
     }
 
-    // Legs walk one at a time: left hind, left fore, right hind, right fore
-    static const struct { float x, z, offset; bool hind; } legs[4] = {
-        {-0.42f, -0.13f, 0.00f, true}, {0.38f, -0.12f, 0.75f, false}, {-0.42f, 0.13f, 0.50f, true}, {0.38f, 0.12f, 0.25f, false}};
+    // Walking moves one leg at a time: left hind, left fore, right hind, right fore.
+    // Running bounds: both hind legs nearly together, then both fore legs.
+    static const struct { float x, z, offset, bound; bool hind; } legs[4] = {
+        {-0.42f, -0.13f, 0.00f, 0.00f, true}, {0.38f, -0.12f, 0.75f, 0.50f, false},
+        {-0.42f, 0.13f, 0.50f, 0.10f, true}, {0.38f, 0.12f, 0.25f, 0.60f, false}};
     for (int i = 0; i < 4; i++) {
         float ahead, lift;
-        Step(fmodf(d->phase + legs[i].offset, 1), &ahead, &lift);
+        float offset = d->run > 0.5f ? legs[i].bound : legs[i].offset;
+        Step(fmodf(d->phase + offset, 1), d->run, &ahead, &lift);
         ahead *= d->gait, lift *= d->gait;
         float along = legs[i].x + ahead;
         float fx = d->x + (cosine * along - sine * legs[i].z) * s, fz = d->z + (sine * along + cosine * legs[i].z) * s;
-        Vector3 hoof = {fx - eye.x, TerrainBed(fx, fz) + lift * s - eye.y, fz - eye.z}; // each on its own ground
+        Vector3 hoof = {fx - eye.x, TerrainBed(fx, fz) + lift * s + hop - eye.y, fz - eye.z}; // each on its own ground
         Vector3 top = Place(&b, legs[i].x, 0.74f, legs[i].z);
         Vector3 knee = Vector3Lerp(top, hoof, 0.52f); // hocks point back, fore knees lift forwards
         knee = Vector3Add(knee, Vector3Scale(b.forward, (legs[i].hind ? -0.13f : 0.015f + lift * 1.2f) * s));

@@ -9,9 +9,80 @@
 #include <assert.h>
 #include <stdio.h>
 
+static Deer *Subject(Herd **herd) { // the first of the herd nearest the start, alone in mind
+    Herd *best = NULL;
+    for (int i = 0; i < HERDS; i++)
+        if (herds[i].count && (!best || hypotf(herds[i].homeX, herds[i].homeZ) < hypotf(best->homeX, best->homeZ))) best = &herds[i];
+    *herd = best;
+    return &best->deer[0];
+}
+
+static void Fresh(void) {
+    for (int i = 0; i < HERDS; i++) herds[i].count = 0;
+    DeerUpdate((Vector3){0, 500, 0}, 0);
+}
+
+static Vector3 Standing(float x, float z) { return (Vector3){x, TerrainHeight(x, z) + 1.8f, z}; }
+
+// The mood of a deer facing (or turned from) someone standing still this far off
+static Mood StoodBy(float distance, bool behind) {
+    Fresh();
+    Herd *herd;
+    Deer *d = Subject(&herd);
+    d->heading = behind ? PI : 0;
+    Vector3 eye = Standing(d->x + distance, d->z);
+    DeerUpdate(eye, 0);
+    DeerUpdate(eye, 1 / 60.0f);
+    return d->mood;
+}
+
+static void Reactions(void) {
+    assert(StoodBy(45, false) < WATCH);          // too far to care
+    assert(StoodBy(25, false) == WATCH);         // seen: looks up
+    assert(StoodBy(12, false) == FLEEING);       // too close
+    assert(StoodBy(14, true) < WATCH);           // behind it, unnoticed
+    assert(StoodBy(4, true) == FLEEING);
+
+    // Walking up, it watches first and bolts later
+    Fresh();
+    Herd *herd;
+    Deer *d = Subject(&herd);
+    float watched = 0, bolted = 0;
+    for (float gap = 80; gap > 5 && !bolted; gap -= 7 / 60.0f) {
+        d->heading = 0;
+        DeerUpdate(Standing(d->x + gap, d->z), 1 / 60.0f);
+        if (!watched && d->mood == WATCH) watched = gap;
+        if (d->mood == FLEEING) bolted = gap;
+    }
+    assert(watched > 45 && watched < 65 && bolted > 25 && bolted < 40);
+    for (int k = 0; k < herd->count; k++) assert(herd->deer[k].mood == FLEEING); // together
+
+    // Chased from every side, nearly all get well away, on open ground, then settle
+    int chased = 0, away = 0;
+    for (int side = 0; side < 8; side++) {
+        Fresh();
+        for (int i = 0; i < HERDS; i++) {
+            Herd *h = &herds[i];
+            if (!h->count) continue;
+            float x = h->homeX + 12 * cosf(side * PI / 4), z = h->homeZ + 12 * sinf(side * PI / 4);
+            DeerUpdate(Standing(x, z), 0);
+            int fled = 0;
+            for (int frame = 0; frame < 300; frame++) {
+                DeerUpdate(Standing(x, z), 1 / 60.0f);
+                for (int k = 0; k < h->count; k++) assert(Open(h->deer[k].x, h->deer[k].z)), fled |= h->deer[k].mood == FLEEING;
+            }
+            for (int k = 0; fled && k < h->count; k++, chased++) away += hypotf(h->deer[k].x - x, h->deer[k].z - z) > 45;
+            for (int frame = 0; frame < 1200; frame++) DeerUpdate((Vector3){x, 500, z}, 1 / 60.0f);
+            for (int k = 0; k < h->count; k++) assert(h->deer[k].mood != FLEEING && h->deer[k].tail < 0.01f);
+        }
+    }
+    printf("chased %d times, got well away %d\n", chased, away);
+    assert(chased > 50 && away > chased * 9 / 10);
+}
+
 int main(void) {
     TerrainSeed(1);
-    Vector3 eye = {0, 20, 0};
+    Vector3 eye = {0, 500, 0}; // high above: nobody to run from
     DeerUpdate(eye, 0);
     int total = 0;
     float nearest = INFINITY;
@@ -23,7 +94,7 @@ int main(void) {
     // Ten minutes of life: always on open ground and near home, doing all three things
     static Herd start[HERDS];
     for (int i = 0; i < HERDS; i++) start[i] = herds[i];
-    int moods[3] = {0};
+    int moods[5] = {0};
     float farthest = 0;
     for (int frame = 0; frame < 18000; frame++) {
         DeerUpdate(eye, 1 / 30.0f);
@@ -33,6 +104,7 @@ int main(void) {
                 const Deer *d = &herds[i].deer[k];
                 assert(Open(d->x, d->z));
                 assert(hypotf(d->x - herds[i].homeX, d->z - herds[i].homeZ) < ROAM + 10);
+                for (int j = 0; j < k && frame > 100; j++) assert(hypotf(d->x - herds[i].deer[j].x, d->z - herds[i].deer[j].z) > 0.9f);
                 moods[d->mood]++;
                 farthest = fmaxf(farthest, hypotf(d->x - start[i].deer[k].x, d->z - start[i].deer[k].z));
             }
@@ -58,7 +130,7 @@ int main(void) {
             Deer d = herds[i].deer[k];
             d.antlers = true;
             for (int pose = 0; pose < 8; pose++) {
-                d.phase = pose / 8.0f, d.gait = pose % 2, d.head = pose / 7.0f;
+                d.phase = pose / 8.0f, d.gait = pose % 2, d.head = pose / 7.0f, d.run = 0, d.tail = pose % 2;
                 int n = Shape(&d, (Vector3){d.x, 0, d.z}, v);
                 assert(n > 0 && n <= DEER_VERTICES);
                 float sunk = INFINITY;
@@ -69,13 +141,15 @@ int main(void) {
 
     // A planted hoof stays where it is while the body walks over it
     float rate = WALK * STANCE / STRIDE, first, lift;
-    Step(0.1f, &first, &lift);
+    Step(0.1f, 0, &first, &lift);
     float ahead;
-    Step(0.1f + 0.4f * rate, &ahead, &lift);
+    Step(0.1f + 0.4f * rate, 0, &ahead, &lift);
     assert(lift == 0 && fabsf((WALK * 0.4f + ahead) - first) < 0.001f);
 
+    Reactions();
+
     // Far away they are forgotten; coming back, the same herds are at home again
-    DeerUpdate((Vector3){5000, 20, 5000}, 0);
+    DeerUpdate((Vector3){5000, 500, 5000}, 0);
     DeerUpdate(eye, 0);
     int again = 0;
     for (int i = 0; i < HERDS; i++)
