@@ -1,9 +1,10 @@
 #ifndef SOUND_H
 #define SOUND_H
 
+#include "deer.h"
 #include "player.h"
 
-// Wind, water, birds and footsteps, all generated while playing: there are no sound files.
+// Wind, water, birds, deer and footsteps, all generated while playing: there are no sound files.
 
 #define SOUND_RATE 44100
 
@@ -18,12 +19,15 @@ typedef struct {
 void SoundLoad(void); // carries on silently if there is no audio device
 void SoundUnload(void);
 void SoundUpdate(const Player *player, float seconds, float sunHeight); // call every frame
+void SoundAnimals(DeerNoise deer, const Camera3D *listener);           // and this
 
 // The parts, usable without an audio device
 Ground SoundGroundAt(float x, float z);
 Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight); // sunHeight: y of the direction to the sun
 void SoundSetAmbience(Ambience ambience);
 void SoundStep(Ground ground, float loudness);
+void SoundSnort(float loudness, float side);  // a deer's stamp and snort; side as in Ambience
+void SoundHooves(float loudness, float side); // running hooves, until set to 0
 void SoundRender(float *stereo, unsigned int frames); // runs on the audio thread
 
 #endif

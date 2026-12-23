@@ -15,6 +15,8 @@ enum { WIND, WATER, BIRDS, LEAVES, INSECTS, LEVELS };
 static _Atomic float wanted[LEVELS], stepLoudness, waterSideWanted;
 static atomic_int stepGround;
 static atomic_uint stepCount;
+static _Atomic float snortLoudness, snortSide, hoofLoudness, hoofSide;
+static atomic_uint snortCount;
 
 void SoundSetAmbience(Ambience a) {
     const float level[LEVELS] = {a.wind, a.water, a.birds, a.leaves, a.insects};
@@ -26,6 +28,17 @@ void SoundStep(Ground ground, float loudness) {
     atomic_store(&stepGround, ground);
     atomic_store(&stepLoudness, loudness);
     atomic_fetch_add(&stepCount, 1);
+}
+
+void SoundSnort(float loudness, float side) {
+    atomic_store(&snortLoudness, loudness);
+    atomic_store(&snortSide, side);
+    atomic_fetch_add(&snortCount, 1);
+}
+
+void SoundHooves(float loudness, float side) {
+    atomic_store(&hoofLoudness, loudness);
+    atomic_store(&hoofSide, side);
 }
 
 // --- Building blocks (audio thread only) ------------------------------------
@@ -253,6 +266,66 @@ static float Footstep(void) {
     return v;
 }
 
+// --- Deer -------------------------------------------------------------------
+
+#define HOOFS 8 // hits that can ring at once
+#define SNORT_AT 0.35f // seconds after the stamp
+
+static struct {
+    unsigned int heard;
+    float time, loud, side, thudPhase, muffled;
+    Filter nose, throat;
+} snort = {.time = 10};
+
+static struct {
+    float level, side, stride[2], rumble, muffled;
+    struct { float time, strength, phase; } hit[HOOFS];
+    int next;
+} hooves;
+
+static float Snort(void) {
+    float t = snort.time;
+    if (t > SNORT_AT + 0.6f) return 0;
+    snort.time += 1.0f / SOUND_RATE;
+    float v = 0;
+    if (t < 0.15f) { // the stamp of a fore foot
+        snort.thudPhase += 2 * PI * 75 * (1 - 2 * t) / SOUND_RATE;
+        v += sinf(snort.thudPhase) * 0.45f * expf(-t * 35) * fminf(t * 500, 1);
+    }
+    float s = t - SNORT_AT;
+    if (s > 0) { // air blown hard through the nose, dropping in pitch
+        float shape = fminf(s * 60, 1) * expf(-s * 9);
+        v += (BandPass(&snort.nose, Hiss(), fmaxf(2800 - 4000 * s, 1200), 0.7f) * 0.22f + BandPass(&snort.throat, Hiss(), 800, 0.9f) * 0.14f) * shape;
+    }
+    return LowPass(&snort.muffled, v * snort.loud, 1500 + 8000 * snort.loud);
+}
+
+// Two animals' worth of bounding: hind feet together, then fore feet
+static float Hoofbeats(float to) {
+    static const float beats[4] = {0, 0.1f, 0.5f, 0.6f}; // as the legs move
+    hooves.level += (to - hooves.level) * 6.0f / SOUND_RATE;
+    if (hooves.level < 0.002f) return 0;
+    for (int k = 0; k < 2; k++) {
+        float before = hooves.stride[k], now = before + (k ? 2.7f : 2.4f) / SOUND_RATE;
+        for (int b = 0; b < 4; b++) {
+            if (before > beats[b] || now <= beats[b]) continue;
+            float strength = Between(0.6f, 1) * (k ? SmoothStep(0.25f, 0.8f, hooves.level) : 1);
+            hooves.hit[hooves.next].time = 0, hooves.hit[hooves.next].strength = strength, hooves.hit[hooves.next].phase = 0;
+            hooves.next = (hooves.next + 1) % HOOFS;
+        }
+        hooves.stride[k] = now >= 1 ? now - 1 : now;
+    }
+    float v = 0, scuff = LowPass(&hooves.rumble, Hiss(), 700);
+    for (int i = 0; i < HOOFS; i++) {
+        float t = hooves.hit[i].time;
+        if (hooves.hit[i].strength <= 0 || t > 0.12f) continue;
+        hooves.hit[i].time += 1.0f / SOUND_RATE;
+        hooves.hit[i].phase += 2 * PI * (95 - 300 * t) / SOUND_RATE;
+        v += (sinf(hooves.hit[i].phase) * expf(-t * 38) + scuff * 2.5f * expf(-t * 60)) * fminf(t * 600, 1) * hooves.hit[i].strength;
+    }
+    return LowPass(&hooves.muffled, v * 0.4f * hooves.level, 700 + 3000 * hooves.level);
+}
+
 // --- Echo -------------------------------------------------------------------
 
 // Delay lines that feed back into themselves (a Schroeder reverb)
@@ -286,6 +359,12 @@ void SoundRender(float *stereo, unsigned int frames) {
     float sideTo = atomic_load(&waterSideWanted);
     unsigned int heard = atomic_load(&stepCount);
     if (heard != steps.heard) steps.heard = heard, NewStep();
+    unsigned int snorts = atomic_load(&snortCount);
+    if (snorts != snort.heard) {
+        snort.heard = snorts, snort.time = 0, snort.thudPhase = 0;
+        snort.loud = atomic_load(&snortLoudness), snort.side = atomic_load(&snortSide);
+    }
+    float hoofTo = atomic_load(&hoofLoudness), hoofSideTo = atomic_load(&hoofSide);
 
     for (unsigned int i = 0; i < frames; i++) {
         for (int k = 0; k < LEVELS; k++) {
@@ -351,6 +430,13 @@ void SoundRender(float *stereo, unsigned int frames) {
         float step = Footstep();
         out[0] += step, out[1] += step;
         send += step * stepSounds[steps.ground].echo;
+
+        float blow = Snort();
+        out[0] += blow * (1 - 0.7f * fmaxf(snort.side, 0)), out[1] += blow * (1 - 0.7f * fmaxf(-snort.side, 0));
+        send += blow * 0.35f;
+        hooves.side += (hoofSideTo - hooves.side) * dt * 8;
+        float drum = Hoofbeats(hoofTo);
+        out[0] += drum * (1 - 0.7f * fmaxf(hooves.side, 0)), out[1] += drum * (1 - 0.7f * fmaxf(-hooves.side, 0));
 
         float a = Echo(&mix.echo[0], 1557, send), b = Echo(&mix.echo[1], 1617, send);
         float c = Echo(&mix.echo[2], 1891, send), d = Echo(&mix.echo[3], 1999, send);
@@ -432,6 +518,14 @@ static Ambience around;
 static float WaterSide(Vector2 from, Vector3 forward) {
     float length = hypotf(forward.x, forward.z);
     return length > 0 ? Clamp((from.y * forward.x - from.x * forward.z) / length, -1, 1) : 0;
+}
+
+void SoundAnimals(DeerNoise deer, const Camera3D *listener) {
+    static unsigned int alarms;
+    Vector3 forward = Vector3Subtract(listener->target, listener->position);
+    if (deer.alarms != alarms) SoundSnort(deer.alarmLoud, WaterSide(deer.alarm, forward));
+    alarms = deer.alarms;
+    SoundHooves(deer.hoofLoud, WaterSide(deer.hooves, forward));
 }
 
 static void Callback(void *buffer, unsigned int frames) { SoundRender(buffer, frames); }

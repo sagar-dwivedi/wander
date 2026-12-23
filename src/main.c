@@ -60,6 +60,7 @@ int main(void) {
         Vector3 eye = view.position;
         TerrainUpdate(eye);
         DeerUpdate(eye, seconds);
+        SoundAnimals(DeerListen(), &view);
 
         BeginDrawing();
         ClearBackground(BLACK);

@@ -49,17 +49,35 @@ typedef struct {
 typedef struct {
     int cellX, cellZ, count; // count is 0 for a free slot
     float homeX, homeZ;
+    float quiet; // seconds before the herd gives another alarm
     Deer deer[HERD_MOST];
 } Herd;
 
 static Herd herds[HERDS];
 
-// The player, as the deer sense them
-static struct { float x, z, height, speed; } threat;
-
 static float Roll(unsigned int *state) { // xorshift, 0 to 1
     *state ^= *state << 13, *state ^= *state >> 17, *state ^= *state << 5;
     return (*state & 0xffffff) / (float)0x1000000;
+}
+
+// The player, as the deer sense them
+static struct { float x, z, height, speed; } threat;
+static DeerNoise audible;
+
+DeerNoise DeerListen(void) { return audible; }
+
+// The way from the player to a deer, and how far that is
+static float Bearing(const Deer *d, Vector2 *towards) {
+    float dx = d->x - threat.x, dz = d->z - threat.z, far = hypotf(dx, dz);
+    *towards = far > 0 ? (Vector2){dx / far, dz / far} : (Vector2){0};
+    return far;
+}
+
+// A stamp and a snort, fainter from farther away
+static void Alarm(Herd *herd, const Deer *d) {
+    audible.alarms++;
+    audible.alarmLoud = 1 / (1 + Bearing(d, &audible.alarm) / 40);
+    herd->quiet = 5 + 4 * Roll(&herd->deer[0].random);
 }
 
 // Whether a deer may stand here: dry, not too steep, and clear of trunks, rocks and logs
@@ -155,7 +173,10 @@ static float Sense(const Deer *d, float *notice) {
 }
 
 // One bolts, and the rest of the herd follows a moment later
-static void Startle(Herd *herd) {
+static void Startle(Herd *herd, const Deer *first) {
+    bool running = false;
+    for (int k = 0; k < herd->count; k++) running |= herd->deer[k].mood == FLEEING;
+    if (!running) Alarm(herd, first);
     for (int k = 0; k < herd->count; k++) {
         Deer *d = &herd->deer[k];
         if (d->mood == FLEEING) continue;
@@ -195,11 +216,12 @@ static void Live(Deer *d, Herd *herd, float seconds) {
     float notice, distance = Sense(d, &notice);
     if (d->mood != FLEEING) {
         if (distance < notice * BOLT) {
-            Startle(herd);
+            Startle(herd, d);
             d->delay = 0;
         } else if (distance < notice) {
             d->mood = WATCH;
             d->left = 3; // keeps watching a while after they back off
+            if (herd->quiet <= 0) Alarm(herd, d);
         }
     }
 
@@ -269,9 +291,26 @@ void DeerUpdate(Vector3 eye, float seconds) {
 
     WakeAndSleep(eye);
     for (int i = 0; i < HERDS; i++) {
+        herds[i].quiet -= seconds;
         for (int k = 0; k < herds[i].count; k++) Live(&herds[i].deer[k], &herds[i], seconds);
         Space(&herds[i]);
     }
+
+    // Hoofbeats from all that are running, the nearest counting most
+    Vector2 from = {0};
+    float total = 0;
+    for (int i = 0; i < HERDS; i++) {
+        for (int k = 0; k < herds[i].count; k++) {
+            const Deer *d = &herds[i].deer[k];
+            if (d->run < 0.3f) continue;
+            Vector2 towards;
+            float far = Bearing(d, &towards), share = d->run / (1 + far * far / 400);
+            from = Vector2Add(from, Vector2Scale(towards, share));
+            total += share;
+        }
+    }
+    audible.hoofLoud = fminf(total, 1);
+    audible.hooves = total > 0 ? Vector2Scale(from, 1 / total) : (Vector2){0};
 }
 
 // --- Shape ------------------------------------------------------------------

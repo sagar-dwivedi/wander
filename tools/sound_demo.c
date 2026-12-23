@@ -9,7 +9,7 @@
 #include "../src/terrain.c"
 #include <stdio.h>
 
-#define SECONDS 62
+#define SECONDS 76
 
 static float samples[SECONDS * SOUND_RATE * 2];
 static int filled;
@@ -40,6 +40,12 @@ int main(void) {
         for (int n = 0; n < 5; n++) SoundStep((Ground)g, 0.8f), Play(0.55f);
         Play(0.25f);
     }
+    printf("%2d s  a deer spots you: near on the left, then farther on the right\n", filled / SOUND_RATE);
+    SoundSnort(0.7f, -1), Play(3);
+    SoundSnort(0.4f, 1), Play(3);
+    printf("%2d s  a herd running off\n", filled / SOUND_RATE);
+    for (int i = 0; i < 16; i++) SoundHooves(1 - i / 17.0f, i / 16.0f), Play(0.4f);
+    SoundHooves(0, 0), Play(1.5f);
     static short pcm[SECONDS * SOUND_RATE * 2];
     for (int i = 0; i < filled * 2; i++) pcm[i] = (short)(samples[i] * 32767);
     return ExportWave((Wave){filled, SOUND_RATE, 16, 2, pcm}, "build/sounds.wav") ? 0 : 1;

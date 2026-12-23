@@ -78,6 +78,33 @@ int main(void) {
     SoundSetAmbience((Ambience){0});
     Loudness(10);
 
+    // A deer's stamp and snort is heard once, then dies away, louder on its own side
+    for (int side = -1; side <= 1; side += 2) {
+        static float buffer[2 * 441];
+        double ear[2] = {0};
+        float peak = 0;
+        SoundSnort(0.6f, (float)side);
+        for (int block = 0; block < 100; block++) {
+            SoundRender(buffer, 441);
+            for (int i = 0; i < 2 * 441; i++) ear[i % 2] += fabsf(buffer[i]), peak = fmaxf(peak, fabsf(buffer[i]));
+        }
+        assert(peak > 0.05f && peak < 0.6f && ear[side > 0] > 1.5 * ear[side < 0]);
+        Loudness(3);
+        assert(Loudness(0.2f) < 0.0002f);
+    }
+    // Hoofbeats last as long as deer are running
+    SoundHooves(1, 0);
+    assert(Loudness(3) > 0.01f && Loudness(1) > 0.01f);
+    SoundHooves(0, 0);
+    Loudness(4);
+    assert(Loudness(0.5f) < 0.0002f);
+    // Each alarm the deer raise is played once
+    Camera3D ears = {.target = {0, 0, -1}};
+    unsigned int snorted = atomic_load(&snortCount);
+    for (int frame = 0; frame < 100; frame++) SoundAnimals((DeerNoise){.alarms = frame < 50 ? 1 : 2, .alarmLoud = 0.5f}, &ears);
+    assert(atomic_load(&snortCount) - snorted == 2);
+    Loudness(4);
+
     // The ground underfoot and the surroundings come from the world itself
     TerrainSeed(1);
     int seen[GROUND_KINDS] = {0}, nearWater = 0, quiet = 0;

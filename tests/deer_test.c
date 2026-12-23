@@ -48,14 +48,24 @@ static void Reactions(void) {
     Herd *herd;
     Deer *d = Subject(&herd);
     float watched = 0, bolted = 0;
+    unsigned int alarms = DeerListen().alarms;
+    assert(DeerListen().hoofLoud == 0);
     for (float gap = 80; gap > 5 && !bolted; gap -= 7 / 60.0f) {
         d->heading = 0;
         DeerUpdate(Standing(d->x + gap, d->z), 1 / 60.0f);
-        if (!watched && d->mood == WATCH) watched = gap;
+        if (!watched && d->mood == WATCH) {
+            watched = gap;
+            assert(DeerListen().alarms > alarms && DeerListen().alarm.x < -0.9f); // snorts, off to the west
+        }
         if (d->mood == FLEEING) bolted = gap;
     }
     assert(watched > 45 && watched < 65 && bolted > 25 && bolted < 40);
     for (int k = 0; k < herd->count; k++) assert(herd->deer[k].mood == FLEEING); // together
+    Vector3 stood = Standing(d->x + bolted, d->z);
+    for (int frame = 0; frame < 60; frame++) DeerUpdate(stood, 1 / 60.0f);
+    assert(DeerListen().hoofLoud > 0.05f && DeerListen().hooves.x < 0); // drumming away
+    for (int frame = 0; frame < 1800; frame++) DeerUpdate((Vector3){stood.x, 500, stood.z}, 1 / 60.0f);
+    assert(DeerListen().hoofLoud == 0);
 
     // Chased from every side, nearly all get well away, on open ground, then settle
     int chased = 0, away = 0;
