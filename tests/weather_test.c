@@ -25,6 +25,22 @@ int main(void) {
     }
     assert(fabsf(now.fog - 1) < 0.01f && fabsf(now.wind - fog.wind) < 0.01f);
 
+    // No rain out of a clear sky, and the ground soaks fast and dries slowly
+    Weather rain = WeatherOf(WEATHER_RAIN), clear = WeatherOf(WEATHER_CLEAR);
+    assert(RainFalling(clear) == 0 && RainFalling(rain) == 1);
+    Weather now2 = clear;
+    for (int i = 0; i < 100; i++) {
+        now2 = WeatherToward(now2, rain, 0.1f);
+        if (now2.cloud < 0.5f) assert(RainFalling(now2) == 0 && now2.wet == 0);
+    }
+    for (int i = 0; i < 300; i++) now2 = WeatherToward(now2, rain, 0.1f);
+    assert(now2.wet > 0.8f);
+    for (int i = 0; i < 300; i++) now2 = WeatherToward(now2, clear, 0.1f);
+    assert(RainFalling(now2) < 0.01f && now2.wet > 0.6f); // half a minute later, still wet
+    for (int i = 0; i < 6000; i++) now2 = WeatherToward(now2, clear, 0.1f);
+    assert(now2.wet < 0.01f);
+    assert(SnowShare(20) == 0 && SnowShare(SNOW_LINE + 20) == 1);
+
     for (float hour = 0; hour < 24; hour += 0.25f) {
         Daylight fine = DaylightAt(hour), same = Weathered(fine, WeatherOf(WEATHER_CLEAR));
         assert(memcmp(&fine, &same, sizeof fine) == 0); // a clear day looks as before

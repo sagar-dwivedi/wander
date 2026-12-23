@@ -1,5 +1,6 @@
 #include "deer.h"
 #include "player.h"
+#include "rain.h"
 #include "raylib.h"
 #include "rlgl.h"
 #include "shading.h"
@@ -40,6 +41,7 @@ int main(void) {
     TerrainSeed(1); // change this number for a different world
     Player player = PlayerSpawn();
     TerrainLoad(player.camera.position);
+    RainLoad();
     SoundLoad();
     bool muted = false;
 
@@ -61,7 +63,9 @@ int main(void) {
         played += passed;
         if (IsKeyPressed(KEY_V)) held = held == WEATHER_KINDS - 1 ? -1 : held + 1;
         weather = WeatherToward(weather, WeatherOf(held < 0 ? WeatherAt(played) : (WeatherKind)held), seconds);
-        ShadingSetWeather(weather);
+        Weather ground = weather;
+        ground.wet *= 1 - SnowShare(player.camera.position.y); // snow doesn't soak it
+        ShadingSetWeather(ground);
         ShadingSetHour(hour);
         SoundUpdate(&player, GetFrameTime(), DaylightAt(hour).sun.y, weather);
         Camera3D view = headBob ? PlayerView(&player) : player.camera;
@@ -74,6 +78,7 @@ int main(void) {
         ClearBackground(BLACK);
         BeginMode3D(view);
         int drawn = TerrainDraw(eye);
+        RainDraw(eye, weather, seconds);
         EndMode3D();
         const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, M mute, Esc quit"
                                          : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, B head bob, M mute, Esc quit";
@@ -94,6 +99,7 @@ int main(void) {
     }
 
     SoundUnload();
+    RainUnload();
     TerrainUnload();
     CloseWindow();
     return 0;

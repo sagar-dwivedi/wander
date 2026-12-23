@@ -40,6 +40,12 @@ int main(void) {
     SoundSetAmbience((Ambience){.wind = 1});
     Loudness(2);
     assert(Loudness(2) > 0.01f);
+    SoundSetAmbience((Ambience){.rain = 1});
+    Loudness(4);
+    assert(Loudness(2) > 0.008f);
+    SoundSetAmbience((Ambience){0});
+    Loudness(6);
+    assert(Loudness(1) < 0.0002f);
     SoundSetAmbience((Ambience){.water = 1});
     Loudness(5);
     assert(Loudness(2) > 0.005f);

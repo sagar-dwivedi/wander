@@ -9,7 +9,7 @@
 #define EYE_WRAP 4096.0f // every texture repeats a whole number of times in this distance
 
 static Daylight current;
-static Weather sky = {0, 0, 1};
+static Weather sky = {.wind = 1};
 
 // --- Time of day ------------------------------------------------------------
 
@@ -66,7 +66,7 @@ Daylight Weathered(Daylight d, Weather weather) {
     d.zenith = Vector3Lerp(d.zenith, d.horizon, fog);
     d.glow = Vector3Scale(d.glow, (1 - cloud) * (1 - fog));
     d.night.x *= (1 - cloud) * (1 - fog); // no stars through it
-    d.weather = (Vector3){cloud, fog, 0};
+    d.weather = (Vector3){cloud, fog, weather.wet};
     return d;
 }
 

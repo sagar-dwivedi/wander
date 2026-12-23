@@ -7,9 +7,10 @@
 #include "../src/shading.c"
 #include "../src/sound.c"
 #include "../src/terrain.c"
+#include "../src/weather.c"
 #include <stdio.h>
 
-#define SECONDS 76
+#define SECONDS 86
 
 static float samples[SECONDS * SOUND_RATE * 2];
 static int filled;
@@ -22,12 +23,13 @@ static void Play(float seconds) {
 
 int main(void) {
     static const struct { const char *name; Ambience ambience; } places[] = {
+        {"rain", {.rain = 1, .wind = 0.4f}},
         {"wind on a mountain", {.wind = 1}},
         {"lake shore", {.water = 1, .wind = 0.2f}},
         {"forest", {.birds = 1, .leaves = 1, .wind = 0.15f}},
         {"meadow", {.insects = 1, .birds = 0.4f, .wind = 0.3f}},
     };
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         printf("%2d s  %s\n", filled / SOUND_RATE, places[i].name);
         SoundSetAmbience(places[i].ambience);
         Play(10);

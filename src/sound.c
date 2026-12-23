@@ -10,7 +10,7 @@
 
 // --- Passed from the game to the audio thread -------------------------------
 
-enum { WIND, WATER, BIRDS, LEAVES, INSECTS, LEVELS };
+enum { WIND, WATER, BIRDS, LEAVES, INSECTS, RAIN, LEVELS };
 
 static _Atomic float wanted[LEVELS], stepLoudness, waterSideWanted;
 static atomic_int stepGround;
@@ -19,7 +19,7 @@ static _Atomic float snortLoudness, snortSide, hoofLoudness, hoofSide;
 static atomic_uint snortCount;
 
 void SoundSetAmbience(Ambience a) {
-    const float level[LEVELS] = {a.wind, a.water, a.birds, a.leaves, a.insects};
+    const float level[LEVELS] = {a.wind, a.water, a.birds, a.leaves, a.insects, a.rain};
     for (int i = 0; i < LEVELS; i++) atomic_store(&wanted[i], level[i]);
     atomic_store(&waterSideWanted, a.waterSide);
 }
@@ -343,6 +343,8 @@ static float Echo(Delay *d, int length, float input) {
 // --- Mixing -----------------------------------------------------------------
 
 static struct {
+    Filter shower[2], patter[2];
+    float nextDrop;
     float level[LEVELS]; // follow the wanted levels gently
     Drift gust, flutter, lap, stream;
     float waterSide;
@@ -402,6 +404,19 @@ void SoundRender(float *stereo, unsigned int frames) {
             float wave = BandPass(&mix.lapping, Hiss(), 350 + 700 * lap, 1.3f) * 0.05f * lap * lap * lap;
             out[0] += mix.level[WATER] * 1.4f * (rush + wave) * nearLeft;
             out[1] += mix.level[WATER] * 1.4f * (rush + wave * 0.8f) * nearRight;
+        }
+        // Rain: a broad hiss of countless drops, and single ones landing close by
+        if (mix.level[RAIN] > 0) {
+            float rain = mix.level[RAIN];
+            for (int c = 0; c < 2; c++) {
+                float hiss = BandPass(&mix.shower[c], Hiss(), c ? 5200 : 4700, 1.7f) * 0.05f;
+                float patter = BandPass(&mix.patter[c], Hiss(), c ? 1500 : 1300, 1.5f) * 0.03f;
+                out[c] += rain * (hiss + patter * (0.3f + 0.7f * rain));
+            }
+            if ((mix.nextDrop -= dt) < 0) {
+                mix.nextDrop = -logf(1 - Random01()) / (15 + 90 * rain);
+                NewBubble(1800, 6500, 0.05f * rain);
+            }
         }
         Bubbles(&out[0], &out[1]);
 
@@ -559,6 +574,10 @@ void SoundUpdate(const Player *player, float seconds, float sunHeight, Weather w
     heard.wind = fminf(heard.wind * weather.wind, 1);
     heard.leaves = fminf(heard.leaves * weather.wind, 1);
     heard.birds *= 1 - 0.6f * fmaxf(weather.cloud, weather.fog); // quieter under a dull sky
+    float falling = RainFalling(weather), snow = SnowShare(at.y);
+    heard.rain = falling * (1 - snow); // snow falls without a sound
+    heard.birds *= 1 - 0.8f * falling;
+    heard.insects *= 1 - falling;
     SoundSetAmbience(heard);
 
     bool stepped = player->steps != stepsHeard;

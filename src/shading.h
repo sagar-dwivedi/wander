@@ -22,7 +22,7 @@ typedef struct {
     Vector3 skyAmbient, groundAmbient;
     Vector3 sun;        // towards the sun, also when it has set. The moon is opposite
     Vector3 night;      // x: how clearly the stars show, 0 to 1
-    Vector3 weather;    // x: cloud cover, y: fog
+    Vector3 weather;    // x: cloud cover, y: fog, z: wet ground
 } Daylight;
 
 Daylight DaylightAt(float hour);     // hour from 0 to 24; the sun rises at 6 and sets at 18
@@ -93,7 +93,8 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "    return mix(lit / 9.0, 1.0, smoothstep(0.8, 1.0, edge));\n" \
     "}\n" \
     "vec3 lightOn(vec3 normal, float sun) {\n" \
-    "    return SUNLIGHT * sun * max(dot(normal, SUN), 0.0) + skyLight(normal);\n" \
+    "    vec3 light = SUNLIGHT * sun * max(dot(normal, SUN), 0.0) + skyLight(normal);\n" \
+    "    return light * (1.0 - 0.35 * daylight[9].z);\n" /* wet things are darker */ \
     "}\n" \
     /* Distance fades to the colour of the sky behind, so the edge of the world can't be seen. */ \
     /* 0.5% of the land shows through at VIEW_DISTANCE. */ \

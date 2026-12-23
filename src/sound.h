@@ -5,14 +5,14 @@
 #include "player.h"
 #include "weather.h"
 
-// Wind, water, birds, deer and footsteps, all generated while playing: there are no sound files.
+// Wind, rain, water, birds, deer and footsteps, all generated while playing: there are no sound files.
 
 #define SOUND_RATE 44100
 
 typedef enum { GROUND_GRASS, GROUND_LEAVES, GROUND_SAND, GROUND_ROCK, GROUND_SNOW, GROUND_WATER, GROUND_KINDS } Ground;
 
 typedef struct {
-    float wind, water, birds, leaves, insects; // each 0 to 1
+    float wind, water, birds, leaves, insects, rain; // each 0 to 1
     Vector2 waterFrom; // direction to the water in world x and z; length 0 to 1, 0 if all around
     float waterSide;   // -1 on the left of the listener to 1 on the right
 } Ambience;
