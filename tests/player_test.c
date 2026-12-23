@@ -100,6 +100,10 @@ static void WalkingFeel(void) {
     float height = Feet(&p);
     Face(&p, way);
     Hold(&p, (PlayerInput){.move = {1, 0, 0}, .fast = true, .jump = true}, 0.5f);
+    p.velocity = (Vector2){WALK_SPEED, 0};
+    assert(PlayerView(&p).fovy == p.camera.fovy);
+    p.velocity = (Vector2){0, RUN_SPEED * 2}; // however fast, no wider than a full run
+    assert(PlayerView(&p).fovy == p.camera.fovy + RUN_WIDEN);
     assert(Feet(&p) < height - 0.5f);
 }
 

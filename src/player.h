@@ -21,6 +21,6 @@ typedef struct {
 
 Player PlayerSpawn(void); // on dry land near the origin; call after TerrainSeed
 void PlayerUpdate(Player *player, PlayerInput input, float seconds);
-Camera3D PlayerView(const Player *player); // the camera with the head bob, for drawing
+Camera3D PlayerView(const Player *player); // the camera with the head bob and running view, for drawing
 
 #endif

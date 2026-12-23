@@ -27,6 +27,7 @@
 #define CADENCE(speed) (1.8f + 0.09f * (speed))
 #define BOB_HEIGHT 0.05f
 #define BOB_SWAY 0.025f
+#define RUN_WIDEN 6.0f // degrees the view opens at a full run, for a sense of speed
 
 // Where feet come to rest: the ground, a rock, or partway into deep water
 static float Footing(float x, float z) {
@@ -158,6 +159,8 @@ static void Walk(Player *player, PlayerInput input, float seconds) {
 
 Camera3D PlayerView(const Player *player) {
     Camera3D view = player->camera;
+    // velocity eases in and out, so the view does too
+    view.fovy += RUN_WIDEN * Clamp((Vector2Length(player->velocity) - WALK_SPEED) / (RUN_SPEED - WALK_SPEED), 0, 1);
     // Lowest as each foot lands, and leaning a little to that side
     Vector2 ahead = Forward(&view);
     float side = sinf(PI * (player->stride + (player->steps & 1))) * BOB_SWAY * player->swing;
