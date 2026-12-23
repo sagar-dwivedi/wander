@@ -18,6 +18,8 @@
 #define BRAKE 12.0f         // and stopping
 #define LOOSE 2.0f          // in the air or sliding
 #define SLIDE_SLOPE 1.2f    // rise over run; steeper than this (50 degrees) can't be stood on
+#define DROP 0.3f           // ground falling away further than this below a step means falling
+#define CLIMB_SPEED 6.0f    // how fast the feet come up onto a rock or log
 #define UPHILL_COST 0.6f
 #define DOWNHILL_GAIN 0.25f
 // Footsteps a second at a speed. The game moves faster than real legs could, so strides
@@ -126,20 +128,22 @@ static void Walk(Player *player, PlayerInput input, float seconds) {
         player->grounded = false;
     }
     float footing = Footing(camera->position.x, camera->position.z);
+    float moved = Vector2Distance(start, (Vector2){camera->position.x, camera->position.z});
+    // Walking off a drop: further down than any slope you can stand on accounts for
+    if (player->grounded && feet - footing > DROP + moved * SLIDE_SLOPE) player->grounded = false;
     if (!player->grounded) {
         feet += (player->riseSpeed - GRAVITY * seconds / 2) * seconds; // same arc at any frame rate
         player->riseSpeed -= GRAVITY * seconds;
         if (feet < footing) feet = footing; // a jump up a steep slope can brush the ground
         player->grounded = feet <= footing && player->riseSpeed <= 0;
     }
-    if (player->grounded) { // also keeps feet on the ground when walking downhill
-        feet = footing;
+    if (player->grounded) { // keeps feet on the ground downhill, and steps up onto things without a jolt
+        feet = fminf(footing, feet + CLIMB_SPEED * seconds + moved * SLIDE_SLOPE);
         player->riseSpeed = 0;
     }
     Raise(camera, feet + EYE_HEIGHT - camera->position.y);
 
     // Footsteps, counted from the ground actually covered
-    float moved = Vector2Distance(start, (Vector2){camera->position.x, camera->position.z});
     float pace = seconds > 0 ? moved / seconds : 0;
     bool stepping = player->grounded && !sliding && pace > 1;
     if (stepping) {

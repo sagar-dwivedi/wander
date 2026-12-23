@@ -9,6 +9,7 @@
 #include "../src/player.c"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static float Feet(const Player *p) { return p->camera.position.y - EYE_HEIGHT; }
 
@@ -102,6 +103,30 @@ static void WalkingFeel(void) {
     assert(Feet(&p) < height - 0.5f);
 }
 
+// Sprinting in straight lines across the world, the view never jolts
+static void NoJolts(void) {
+    srand(3);
+    int falls = 0;
+    float worst = 0;
+    for (int run = 0; run < 100; run++) {
+        float x = rand() % 8000 - 4000, z = rand() % 8000 - 4000, a = (rand() % 628) / 100.0f;
+        if (TerrainBed(x, z) < 3) { run--; continue; }
+        float eye = Footing(x, z) + EYE_HEIGHT;
+        Player p = {.camera = {.position = {x, eye, z}, .target = {x + cosf(a) * 10, eye, z + sinf(a) * 10}, .up = {0, 1, 0}, .fovy = 60}, .grounded = true};
+        for (int i = 0; i < 600; i++) {
+            float y = p.camera.position.y;
+            bool was = p.grounded;
+            PlayerUpdate(&p, (PlayerInput){.move = {1, 0, 0}, .fast = true}, 1 / 60.0f);
+            if (was) worst = fmaxf(worst, fabsf(p.camera.position.y - y));
+            falls += was && !p.grounded;
+        }
+        for (int i = 0; i < 300; i++) PlayerUpdate(&p, (PlayerInput){0}, 1 / 60.0f);
+        assert(p.grounded || Slope(p.camera.position.x, p.camera.position.z).x != 0); // every fall ends
+    }
+    printf("sprinting: %d falls, largest step in one frame %.2f\n", falls, worst);
+    assert(falls > 0 && worst < 0.75f); // some runs went over a drop; the view never jolts
+}
+
 int main(void) {
     for (int seed = 0; seed < 20; seed++) {
         TerrainSeed(seed);
@@ -116,6 +141,7 @@ int main(void) {
     assert(fabsf(JumpHeight(1 / 30.0f) - expected) < 0.05f);
 
     WalkingFeel();
+    NoJolts();
 
     // A long run: feet stay on the ground, or float in deep water, up and down every hill
     Player p = PlayerSpawn();
@@ -125,7 +151,10 @@ int main(void) {
         PlayerUpdate(&p, (PlayerInput){.move = {1, 1, 1}, .fast = true}, 1 / 60.0f);
         Vector3 now = p.camera.position;
         float bed = TerrainBed(now.x, now.z);
-        assert(p.grounded && fabsf(Feet(&p) - Footing(now.x, now.z)) < 0.001f);
+        // On the ground, or a step below what's being climbed onto; otherwise falling towards it
+        float footing = Footing(now.x, now.z);
+        if (p.grounded) assert(Feet(&p) <= footing + 0.001f && footing - Feet(&p) < EYE_HEIGHT);
+        else assert(Feet(&p) >= footing - 0.001f);
         assert(now.y > 0.7f); // eyes always above water
         float speed = Vector2Distance((Vector2){before.x, before.z}, (Vector2){now.x, now.z}) * 60;
         Vector2 trunk = PropsPush(now.x, now.z, BODY_RADIUS - 0.01f);
@@ -144,6 +173,7 @@ int main(void) {
         Player before = p;
         PlayerInput run = {.move = {1, 1, 0}, .fast = true};
         PlayerUpdate(&p, run, 1 / 60.0f);
+        if (!p.grounded) continue;
         Vector2 slope = Slope(p.camera.position.x, p.camera.position.z); // where the jump starts
         if (Feet(&before) < 1 || Feet(&p) - Feet(&before) < 0.1f || Vector2Length(slope) > SLIDE_SLOPE) continue; // only steep, dry climbs
         uphill++;

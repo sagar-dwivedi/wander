@@ -18,7 +18,8 @@
 #define WALK 1.2f            // units per second
 #define STRIDE 0.7f          // how far a hoof travels under the body while planted
 #define STANCE 0.75f         // share of a step cycle each hoof is on the ground
-#define DEER_VERTICES 1500   // room for one deer's shape
+#define DEER_VERTICES 900    // room for one deer's shape
+#define MOST_DEER 96         // most shaped at once
 #define FLEE 18.0f           // faster than the player can run
 #define APART 1.6f           // how close herd mates stand
 // How far off a deer notices someone: farther if it can see them, and if they make noise
@@ -102,8 +103,13 @@ static bool Wake(Herd *herd, int cellX, int cellZ) {
 static float HerdDistance(float x, float z, Vector3 eye) { return hypotf(x - eye.x, z - eye.z); }
 
 static void WakeAndSleep(Vector3 eye) {
-    for (int i = 0; i < HERDS; i++)
-        if (herds[i].count && HerdDistance(herds[i].homeX, herds[i].homeZ, eye) > SLEEP_RANGE) herds[i].count = 0;
+    // Forgotten only once both the herd and the square it came from are far off: a herd that
+    // fled stays itself, rather than a new one appearing where it started
+    for (int i = 0; i < HERDS; i++) {
+        Herd *h = &herds[i];
+        if (h->count && HerdDistance(h->homeX, h->homeZ, eye) > SLEEP_RANGE &&
+            HerdDistance((h->cellX + 0.5f) * HERD_CELL, (h->cellZ + 0.5f) * HERD_CELL, eye) > SLEEP_RANGE) h->count = 0;
+    }
 
     int reach = (int)(WAKE_RANGE / HERD_CELL) + 1;
     int eyeX = (int)floorf(eye.x / HERD_CELL), eyeZ = (int)floorf(eye.z / HERD_CELL);
@@ -385,7 +391,7 @@ static int Shape(const Deer *d, Vector3 eye, DeerVertex *out) {
 
 // --- Drawing ----------------------------------------------------------------
 
-#define MOST_VERTICES (HERDS * HERD_MOST * DEER_VERTICES)
+#define MOST_VERTICES (MOST_DEER * DEER_VERTICES)
 
 static const char *deerVertexShader =
     "#version 330\n"
@@ -437,7 +443,8 @@ void DeerLoad(void) {
 void DeerBuild(Vector3 eye) {
     built = 0;
     for (int i = 0; i < HERDS; i++)
-        for (int k = 0; k < herds[i].count; k++) built += Shape(&herds[i].deer[k], eye, shapes + built);
+        for (int k = 0; k < herds[i].count && built + DEER_VERTICES <= MOST_VERTICES; k++)
+            built += Shape(&herds[i].deer[k], eye, shapes + built);
     turn = !turn;
     if (built) rlUpdateVertexBuffer(vbos[turn], shapes, built * (int)sizeof(DeerVertex), 0);
 }

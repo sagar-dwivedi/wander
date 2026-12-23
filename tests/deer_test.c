@@ -148,6 +148,23 @@ int main(void) {
 
     Reactions();
 
+    // A herd that fled far is not replaced by a new one at its old home, nor dropped while near
+    Fresh();
+    Herd *fled;
+    Subject(&fled);
+    float oldX = fled->homeX, oldZ = fled->homeZ;
+    int cellX = fled->cellX, cellZ = fled->cellZ;
+    fled->homeX += 150;
+    for (int far = 0; far < 2; far++) { // standing by the old home's side, then by the herd
+        DeerUpdate((Vector3){far ? oldX + 400 : oldX - 110, 500, oldZ}, 0);
+        int copies = 0;
+        for (int i = 0; i < HERDS; i++)
+            if (herds[i].count && herds[i].cellX == cellX && herds[i].cellZ == cellZ) copies++, assert(herds[i].homeX == oldX + 150);
+        assert(copies == 1);
+    }
+    Fresh();
+    DeerUpdate(eye, 0);
+
     // Far away they are forgotten; coming back, the same herds are at home again
     DeerUpdate((Vector3){5000, 500, 5000}, 0);
     DeerUpdate(eye, 0);
