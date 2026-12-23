@@ -18,6 +18,7 @@ static const char *grassVertexShader =
     "uniform vec3 origin;\n"
     "uniform vec2 eye;\n"
     "uniform float time;\n"
+    "uniform float wind;\n"
     "uniform sampler2D noise;\n"
     "uniform int seed;\n"
     "uniform int first;\n"
@@ -109,7 +110,7 @@ static const char *grassVertexShader =
     "        bool flower = kind > 1.0 - 0.05 * patch_;\n"
     "        float gust = textureLod(noise, world / 64.0 - time * vec2(0.050, 0.035), 0.0).r;\n" // waves of wind cross the field
     "        vec2 lean = vec2(-dir.y, dir.x) * (0.15 + 0.35 * pick)\n"
-    "                  + vec2(0.82, 0.57) * (gust * 0.9 - 0.15 + 0.08 * sin(time * 5.0 + turn));\n"
+    "                  + vec2(0.82, 0.57) * (gust * 0.9 - 0.15 + 0.08 * sin(time * 5.0 + turn)) * wind;\n"
     "        paint = grassColor(mid, wide) * (0.75 + 0.5 * shade);\n"
     "        if (flower && corner > 2) {\n" // two triangles facing the camera
     "            tall = tall * 0.9 + 0.12 * size;\n"

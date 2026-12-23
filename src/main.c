@@ -45,6 +45,9 @@ int main(void) {
 
     bool showStats = false, headBob = true;
     float hour = 8; // morning
+    double played = 0; // game hours
+    int held = -1;     // a weather kind chosen with V, or -1 to let it change by itself
+    Weather weather = WeatherOf(WEATHER_CLEAR);
 
     while (!WindowShouldClose()) { // Esc quits
         if (IsKeyPressed(KEY_F3)) showStats = !showStats;
@@ -53,9 +56,14 @@ int main(void) {
         if (IsKeyPressed(KEY_F)) player.flying = !player.flying;
         PlayerUpdate(&player, ReadInput(), fminf(GetFrameTime(), LONGEST_FRAME));
         float seconds = fminf(GetFrameTime(), LONGEST_FRAME);
-        hour = fmodf(hour + seconds * (24 / (DAY_MINUTES * 60) + (IsKeyDown(KEY_T) ? SKIP_HOURS : 0)), 24);
+        float passed = seconds * (24 / (DAY_MINUTES * 60) + (IsKeyDown(KEY_T) ? SKIP_HOURS : 0));
+        hour = fmodf(hour + passed, 24);
+        played += passed;
+        if (IsKeyPressed(KEY_V)) held = held == WEATHER_KINDS - 1 ? -1 : held + 1;
+        weather = WeatherToward(weather, WeatherOf(held < 0 ? WeatherAt(played) : (WeatherKind)held), seconds);
+        ShadingSetWeather(weather);
         ShadingSetHour(hour);
-        SoundUpdate(&player, GetFrameTime(), DaylightAt(hour).sun.y);
+        SoundUpdate(&player, GetFrameTime(), DaylightAt(hour).sun.y, weather);
         Camera3D view = headBob ? PlayerView(&player) : player.camera;
         Vector3 eye = view.position;
         TerrainUpdate(eye);
@@ -67,10 +75,15 @@ int main(void) {
         BeginMode3D(view);
         int drawn = TerrainDraw(eye);
         EndMode3D();
-        const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, M mute, Esc quit"
-                                         : "Walking: WASD move, Shift run, Space jump, F fly, T time, B head bob, M mute, Esc quit";
+        const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, M mute, Esc quit"
+                                         : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, B head bob, M mute, Esc quit";
         DrawText(help, 11, 11, 20, BLACK); // dark edge, readable by day and by night
         DrawText(help, 10, 10, 20, RAYWHITE);
+        if (held >= 0) {
+            const char *note = TextFormat("Weather held: %s (V for next)", weatherNames[held]);
+            DrawText(note, 11, showStats ? 86 : 36, 20, BLACK);
+            DrawText(note, 10, showStats ? 85 : 35, 20, RAYWHITE);
+        }
         if (showStats) {
             const char *stats = TextFormat("%02d:%02d  x %.0f  z %.0f  %d chunks drawn", (int)hour, (int)(hour * 60) % 60, eye.x, eye.z, drawn);
             DrawText(stats, 11, 36, 20, BLACK);

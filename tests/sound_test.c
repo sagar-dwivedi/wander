@@ -8,6 +8,7 @@
 #include "../src/shading.c"
 #include "../src/sound.c"
 #include "../src/terrain.c"
+#include "../src/weather.c"
 #include <assert.h>
 #include <stdio.h>
 
@@ -129,11 +130,11 @@ int main(void) {
 
     // Each footstep the player takes is heard once
     Player player = {.grounded = true};
-    SoundUpdate(&player, 1.0f / 60, 0.5f);
+    SoundUpdate(&player, 1.0f / 60, 0.5f, WeatherOf(WEATHER_CLEAR));
     unsigned int before = atomic_load(&stepCount);
     for (int frame = 0; frame < 600; frame++) {
         if (frame % 60 == 0) player.steps++;
-        SoundUpdate(&player, 1.0f / 60, 0.5f);
+        SoundUpdate(&player, 1.0f / 60, 0.5f, WeatherOf(WEATHER_CLEAR));
     }
     assert(atomic_load(&stepCount) - before == 10);
 

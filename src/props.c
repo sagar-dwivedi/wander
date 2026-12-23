@@ -171,6 +171,7 @@ static const char *propVertexShader =
     "layout(location = 2) in float turn;\n"
     "uniform mat4 mvp;\n"
     "uniform float time;\n"
+    "uniform float wind;\n"
     "out vec3 position;\n"
     "out vec3 shape;\n" // position on the prop itself, so its texture moves with it
     "flat out float surface;\n"
@@ -181,7 +182,7 @@ static const char *propVertexShader =
     "    shape = v * place.w;\n"
     "    position = place.xyz + shape;\n"
     "    if (vertex.w < 1.5 || (vertex.w > 3.5 && vertex.w < 4.5)) {\n" // wind bends trees, most at the top
-    "        float bend = v.y * v.y * place.w * 0.018;\n"
+    "        float bend = v.y * v.y * place.w * 0.018 * wind;\n"
     "        position.xz += bend * (vec2(0.82, 0.57) * (sin(time * 1.1 + turn) + 0.6)\n"
     "                              + vec2(-0.57, 0.82) * 0.4 * sin(time * 1.7 + turn * 3.0));\n" // and a little across the wind
     "    }\n"

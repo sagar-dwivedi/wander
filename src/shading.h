@@ -3,6 +3,7 @@
 
 #include "raylib.h"
 #include "terrain.h"
+#include "weather.h"
 
 // Light, shadow, sky and haze, shared by everything in the world.
 // Shaders work in positions relative to the camera, and in linear light until finish().
@@ -10,6 +11,7 @@
 #define STRING(...) #__VA_ARGS__
 #define TO_STRING(...) STRING(__VA_ARGS__)
 #define SHADOW_RANGE 120 // units around the camera that have shadows
+#define FOG_DISTANCE 180 // how far can be seen in thick fog
 #define SHADOW_DEPTH 500 // how far towards the sun something can be and still cast one
 
 // The light at one time of day. All Vector3, so shaders take it as one array of vec3.
@@ -20,14 +22,17 @@ typedef struct {
     Vector3 skyAmbient, groundAmbient;
     Vector3 sun;        // towards the sun, also when it has set. The moon is opposite
     Vector3 night;      // x: how clearly the stars show, 0 to 1
+    Vector3 weather;    // x: cloud cover, y: fog
 } Daylight;
 
 Daylight DaylightAt(float hour);     // hour from 0 to 24; the sun rises at 6 and sets at 18
+Daylight Weathered(Daylight clear, Weather weather); // the same hour under that sky
 void ShadingSetHour(float hour);     // used from the next ShadingFrame on
+void ShadingSetWeather(Weather weather); // from the next ShadingSetHour on
 
 typedef struct {
     Shader shader;
-    int mvp, sunMvp, eye, time, noise, shadowMap, daylight;
+    int mvp, sunMvp, eye, time, wind, noise, shadowMap, daylight;
 } WorldShader;
 
 void ShadingLoad(void); // needs an open window
@@ -64,7 +69,7 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "uniform float time;\n" \
     "uniform sampler2D noise;\n"     /* r, g: two patterns; b, a: slope of r */ \
     "uniform sampler2D shadowMap;\n" \
-    "uniform vec3 daylight[9];\n"    /* a Daylight */ \
+    "uniform vec3 daylight[10];\n"    /* a Daylight */ \
     "#define SUN daylight[0]\n" \
     "#define SUNLIGHT daylight[1]\n" \
     "\n" \
@@ -93,7 +98,9 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     /* Distance fades to the colour of the sky behind, so the edge of the world can't be seen. */ \
     /* 0.5% of the land shows through at VIEW_DISTANCE. */ \
     "vec3 haze(vec3 c, vec3 position) {\n" \
-    "    float d = length(position) * 2.3 / float" TO_STRING(VIEW_DISTANCE) ";\n" \
+    "    float reach = float" TO_STRING(VIEW_DISTANCE) ";\n" \
+    "    reach *= pow(" TO_STRING(FOG_DISTANCE) ".0 / reach, daylight[9].y) / (1.0 + 0.4 * daylight[9].x);\n" \
+    "    float d = length(position) * 2.3 / reach;\n" \
     "    return mix(skyColor(normalize(position)), c, exp(-d * d));\n" \
     "}\n" \
     "vec4 finish(vec3 c) {\n" /* like a camera: bright parts roll off to white */ \

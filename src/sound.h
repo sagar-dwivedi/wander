@@ -3,6 +3,7 @@
 
 #include "deer.h"
 #include "player.h"
+#include "weather.h"
 
 // Wind, water, birds, deer and footsteps, all generated while playing: there are no sound files.
 
@@ -18,7 +19,7 @@ typedef struct {
 
 void SoundLoad(void); // carries on silently if there is no audio device
 void SoundUnload(void);
-void SoundUpdate(const Player *player, float seconds, float sunHeight); // call every frame
+void SoundUpdate(const Player *player, float seconds, float sunHeight, Weather weather); // call every frame
 void SoundAnimals(DeerNoise deer, const Camera3D *listener);           // and this
 
 // The parts, usable without an audio device

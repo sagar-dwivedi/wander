@@ -9,6 +9,7 @@
 #define EYE_WRAP 4096.0f // every texture repeats a whole number of times in this distance
 
 static Daylight current;
+static Weather sky = {0, 0, 1};
 
 // --- Time of day ------------------------------------------------------------
 
@@ -48,7 +49,30 @@ Daylight DaylightAt(float hour) {
     return d;
 }
 
-void ShadingSetHour(float hour) { current = DaylightAt(hour); }
+static float Luminance(Vector3 c) { return 0.2f * c.x + 0.6f * c.y + 0.2f * c.z; }
+
+static Vector3 Grey(float level) { return (Vector3){level * 0.95f, level, level * 1.07f}; } // faintly blue
+
+Daylight Weathered(Daylight d, Weather weather) {
+    float cloud = weather.cloud, fog = weather.fog;
+    float sun = Luminance(d.lightColor);
+    // Thin cloud lets most sunlight through; a covered sky spreads it over the whole sky instead
+    d.lightColor = Vector3Scale(d.lightColor, (1 - 0.9f * cloud * cloud) * (1 - 0.8f * fog));
+    d.skyAmbient = Vector3Lerp(d.skyAmbient, Grey(Luminance(d.skyAmbient) + 0.12f * sun), cloud);
+    d.groundAmbient = Vector3Lerp(d.groundAmbient, Grey(Luminance(d.groundAmbient) + 0.05f * sun), cloud);
+    float grey = (Luminance(d.zenith) + Luminance(d.horizon)) / 2;
+    d.zenith = Vector3Lerp(d.zenith, Grey(grey * 0.85f), cloud);
+    d.horizon = Vector3Lerp(d.horizon, Grey(grey * 1.1f), cloud);
+    d.zenith = Vector3Lerp(d.zenith, d.horizon, fog);
+    d.glow = Vector3Scale(d.glow, (1 - cloud) * (1 - fog));
+    d.night.x *= (1 - cloud) * (1 - fog); // no stars through it
+    d.weather = (Vector3){cloud, fog, 0};
+    return d;
+}
+
+void ShadingSetWeather(Weather weather) { sky = weather; }
+
+void ShadingSetHour(float hour) { current = Weathered(DaylightAt(hour), sky); }
 
 static Texture2D noiseTexture;
 static unsigned int shadowBuffer, shadowTexture, skyVao;
@@ -77,21 +101,23 @@ static const char *skyFragmentShader =
     "    vec3 dir = normalize(ray);\n"
     "    vec3 c = skyColor(dir);\n"
     "    float sun = dot(dir, daylight[7]);\n"
+    "    float cover = daylight[9].x, fog = daylight[9].y, open = (1.0 - cover * cover) * (1.0 - fog);\n" // how much shows of what's behind
     "    float above = smoothstep(-0.02, 0.02, dir.y), night = daylight[8].x;\n"
-    "    c += mix(vec3(30.0, 9.0, 2.0), vec3(40.0, 34.0, 25.0), smoothstep(0.0, 0.3, daylight[7].y)) * smoothstep(0.99980, 0.99990, sun) * above;\n"
+    "    c += mix(vec3(30.0, 9.0, 2.0), vec3(40.0, 34.0, 25.0), smoothstep(0.0, 0.3, daylight[7].y)) * smoothstep(0.99980, 0.99990, sun) * above * open;\n"
     "    vec3 spot = dir * 220.0, cell = floor(spot);\n" // a star in a few of many small boxes of sky
     "    float pick = fract(sin(dot(cell, vec3(12.99, 78.23, 37.72))) * 43758.55);\n"
     "    float star = step(0.994, pick) * smoothstep(0.45, 0.1, length(spot - cell - 0.5));\n"
     "    c += vec3(0.9, 0.95, 1.1) * star * fract(pick * 977.0) * night * smoothstep(0.0, 0.2, dir.y);\n"
     "    float moon = smoothstep(0.99975, 0.99982, -sun);\n"
-    "    c += vec3(1.5, 1.6, 1.8) * moon * above * night * (0.7 + 0.6 * texture(noise, dir.xz * 9.0).g);\n"
+    "    c += vec3(1.5, 1.6, 1.8) * moon * above * night * open * (0.7 + 0.6 * texture(noise, dir.xz * 9.0).g);\n"
     "    vec2 p = dir.xz / (max(dir.y, 0.0) + 0.1) * 0.12 - time * vec2(0.00094, 0.00065);\n" // clouds on a flat layer above, drifting with the wind
     "    float d = texture(noise, p).r * 0.6 + texture(noise, p * 3.0 + 0.3).r * 0.27 + texture(noise, p * 9.0).g * 0.13;\n"
-    "    float cloud = smoothstep(0.50, 0.72, d) * smoothstep(0.02, 0.22, dir.y);\n"
+    "    float cloud = smoothstep(mix(0.50, 0.12, cover), mix(0.72, 0.45, cover), d) * smoothstep(0.02, 0.22, dir.y);\n"
     "    vec3 bright = daylight[5] * 1.2 + SUNLIGHT * 0.36 + daylight[4] * 0.3;\n"
     "    vec3 lit = mix(bright, daylight[5] * 1.3, smoothstep(0.55, 0.95, d));\n" // thick parts are greyer
     "    lit += daylight[4] * 2.0 * pow(max(sun, 0.0), 24.0);\n"
-    "    color = finish(mix(c, lit, cloud * 0.92));\n"
+    "    lit = mix(lit, daylight[2] * (1.45 - 0.7 * d), cover * cover);\n" // overcast: shades of grey
+    "    color = finish(mix(c, lit, cloud * mix(0.92, 1.0, cover) * (1.0 - fog)));\n"
     "}\n";
 
 WorldShader WorldShaderLoad(const char *name, const char *vertex, const char *fragment) {
@@ -105,6 +131,7 @@ WorldShader WorldShaderLoad(const char *name, const char *vertex, const char *fr
         .sunMvp = GetShaderLocation(shader, "sunMvp"),
         .eye = GetShaderLocation(shader, "eye"),
         .time = GetShaderLocation(shader, "time"),
+        .wind = GetShaderLocation(shader, "wind"),
         .noise = GetShaderLocation(shader, "noise"),
         .shadowMap = GetShaderLocation(shader, "shadowMap"),
         .daylight = GetShaderLocation(shader, "daylight"),
@@ -190,6 +217,7 @@ void WorldShaderUse(const WorldShader *s, Matrix mvp) { // names a shader doesn'
     rlEnableShader(s->shader.id);
     rlSetUniformMatrix(s->mvp, mvp);
     rlSetUniform(s->time, &frameTime, RL_SHADER_UNIFORM_FLOAT, 1); // tree shadows sway too
+    rlSetUniform(s->wind, &sky.wind, RL_SHADER_UNIFORM_FLOAT, 1);
     if (s->daylight < 0) return; // only casting shadows
     rlSetUniformMatrix(s->sunMvp, sunMvp);
     rlSetUniform(s->daylight, &current, RL_SHADER_UNIFORM_VEC3, sizeof current / sizeof(Vector3));

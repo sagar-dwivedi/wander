@@ -544,7 +544,7 @@ void SoundUnload(void) {
     CloseAudioDevice();
 }
 
-void SoundUpdate(const Player *player, float seconds, float sunHeight) {
+void SoundUpdate(const Player *player, float seconds, float sunHeight, Weather weather) {
     Vector3 at = player->camera.position;
     float moved = Vector2Distance((Vector2){at.x, at.z}, (Vector2){lastPosition.x, lastPosition.z});
     float speed = seconds > 0 && moved < 20 ? moved / seconds : 0; // a big jump is not movement
@@ -555,7 +555,11 @@ void SoundUpdate(const Player *player, float seconds, float sunHeight) {
         around = SoundAmbience(at, player->flying ? speed : 0, sunHeight);
     }
     around.waterSide = WaterSide(around.waterFrom, Vector3Subtract(player->camera.target, at));
-    SoundSetAmbience(around);
+    Ambience heard = around;
+    heard.wind = fminf(heard.wind * weather.wind, 1);
+    heard.leaves = fminf(heard.leaves * weather.wind, 1);
+    heard.birds *= 1 - 0.6f * fmaxf(weather.cloud, weather.fog); // quieter under a dull sky
+    SoundSetAmbience(heard);
 
     bool stepped = player->steps != stepsHeard;
     stepsHeard = player->steps;
