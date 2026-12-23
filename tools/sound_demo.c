@@ -1,5 +1,6 @@
 // Run with: make sounds
 #include "raylib.h"
+#include "../src/deer.c"
 #include "../src/grass.c"
 #include "../src/noise.c"
 #include "../src/props.c"

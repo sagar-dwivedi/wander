@@ -1,5 +1,6 @@
 // Run with: make test
 #undef NDEBUG
+#include "../src/deer.c"
 #include "../src/terrain.c" // the .c file, so chunk loading can be checked from inside
 #include "../src/grass.c"
 #include "../src/noise.c"

@@ -1,0 +1,338 @@
+#include "deer.h"
+#include "noise.h"
+#include "props.h"
+#include "raymath.h"
+#include "rlgl.h"
+#include "shading.h"
+#include "terrain.h"
+#include <math.h>
+#include <stddef.h>
+
+#define HERD_CELL 80         // units; each square of the map holds at most one herd
+#define HERD_CHANCE 0.6f
+#define HERD_MOST 5
+#define HERDS 32             // most herds alive at once
+#define WAKE_RANGE 200.0f    // herds nearer than this come alive
+#define SLEEP_RANGE 250.0f   // and are forgotten beyond this
+#define ROAM 25.0f           // how far a deer strays from the herd's home
+#define WALK 1.2f            // units per second
+#define STRIDE 0.7f          // how far a hoof travels under the body while planted
+#define STANCE 0.75f         // share of a step cycle each hoof is on the ground
+#define DEER_VERTICES 1500   // room for one deer's shape
+
+typedef enum { GRAZE, LOOK, STROLL } Mood;
+
+typedef struct {
+    float x, z, heading;  // heading in radians from +x towards +z
+    float size;           // 1 is grown
+    float phase;          // through the step cycle, 0 to 1
+    float gait;           // 0 standing to 1 walking, so legs settle when it stops
+    float head;           // 0 up to 1 down at the grass
+    float left;           // seconds before doing something else
+    float turning;        // radians per second while walking
+    unsigned int random;
+    Mood mood;
+    bool antlers;
+} Deer;
+
+typedef struct {
+    int cellX, cellZ, count; // count is 0 for a free slot
+    float homeX, homeZ;
+    Deer deer[HERD_MOST];
+} Herd;
+
+static Herd herds[HERDS];
+
+static float Roll(unsigned int *state) { // xorshift, 0 to 1
+    *state ^= *state << 13, *state ^= *state >> 17, *state ^= *state << 5;
+    return (*state & 0xffffff) / (float)0x1000000;
+}
+
+// Whether a deer may stand here: dry, not too steep, and clear of trunks, rocks and logs
+static bool Open(float x, float z) {
+    float y = TerrainBed(x, z);
+    if (y < 1 || y > TREE_LINE) return false;
+    if (fabsf(TerrainBed(x + 1, z) - y) > 0.8f || fabsf(TerrainBed(x, z + 1) - y) > 0.8f) return false;
+    Vector2 push = PropsPush(x, z, 0.8f);
+    return push.x == 0 && push.y == 0 && PropsGround(x, z) <= y;
+}
+
+// --- Which herds are alive --------------------------------------------------
+
+static bool Wake(Herd *herd, int cellX, int cellZ) {
+    unsigned int random = NoiseHash(cellX, cellZ, 20) | 1;
+    if (Roll(&random) > HERD_CHANCE) return false;
+    float x = 0, z = 0;
+    bool found = false;
+    for (int try = 0; try < 8 && !found; try++) {
+        x = (cellX + Roll(&random)) * HERD_CELL, z = (cellZ + Roll(&random)) * HERD_CELL;
+        found = Open(x, z);
+    }
+    if (!found) return false;
+
+    bool male = Roll(&random) < 0.2f; // males are mostly on their own
+    int wanted = male ? 1 : 2 + (int)(Roll(&random) * (HERD_MOST - 1));
+    *herd = (Herd){.cellX = cellX, .cellZ = cellZ, .homeX = x, .homeZ = z};
+    for (int try = 0; try < 40 && herd->count < wanted; try++) {
+        float dx = x + (Roll(&random) - 0.5f) * 12, dz = z + (Roll(&random) - 0.5f) * 12;
+        if (try > 0 && !Open(dx, dz)) continue;
+        if (try == 0) dx = x, dz = z;
+        Deer *d = &herd->deer[herd->count++];
+        *d = (Deer){.x = dx, .z = dz, .heading = Roll(&random) * 2 * PI, .antlers = male,
+                    .size = male ? 1.1f : 0.82f + 0.2f * Roll(&random), .phase = Roll(&random),
+                    .left = Roll(&random) * 8, .mood = GRAZE, .head = 1};
+        d->random = random ^ 0x5bd1e995u * herd->count;
+    }
+    return true;
+}
+
+static float HerdDistance(float x, float z, Vector3 eye) { return hypotf(x - eye.x, z - eye.z); }
+
+static void WakeAndSleep(Vector3 eye) {
+    for (int i = 0; i < HERDS; i++)
+        if (herds[i].count && HerdDistance(herds[i].homeX, herds[i].homeZ, eye) > SLEEP_RANGE) herds[i].count = 0;
+
+    int reach = (int)(WAKE_RANGE / HERD_CELL) + 1;
+    int eyeX = (int)floorf(eye.x / HERD_CELL), eyeZ = (int)floorf(eye.z / HERD_CELL);
+    for (int cz = eyeZ - reach; cz <= eyeZ + reach; cz++) {
+        for (int cx = eyeX - reach; cx <= eyeX + reach; cx++) {
+            if (HerdDistance((cx + 0.5f) * HERD_CELL, (cz + 0.5f) * HERD_CELL, eye) > WAKE_RANGE) continue;
+            Herd *slot = NULL;
+            bool alive = false;
+            for (int i = 0; i < HERDS; i++) {
+                if (!herds[i].count) slot = slot ? slot : &herds[i];
+                else if (herds[i].cellX == cx && herds[i].cellZ == cz) alive = true;
+            }
+            if (!alive && slot) Wake(slot, cx, cz);
+        }
+    }
+}
+
+// --- Behaviour --------------------------------------------------------------
+
+static void Decide(Deer *d) {
+    float pick = Roll(&d->random);
+    if (d->mood != STROLL && pick < 0.45f) {
+        d->mood = STROLL;
+        d->left = 3 + 6 * Roll(&d->random);
+        d->turning = (Roll(&d->random) - 0.5f) * 0.7f;
+    } else if (d->mood != LOOK && pick < 0.65f) {
+        d->mood = LOOK;
+        d->left = 1.5f + 3 * Roll(&d->random);
+    } else {
+        d->mood = GRAZE;
+        d->left = 4 + 9 * Roll(&d->random);
+    }
+}
+
+static float Ease(float from, float to, float rate, float seconds) { return from + (to - from) * (1 - expf(-rate * seconds)); }
+
+static void Live(Deer *d, const Herd *herd, float seconds) {
+    if ((d->left -= seconds) <= 0) Decide(d);
+    d->head = Ease(d->head, d->mood == GRAZE, 2.5f, seconds);
+    d->gait = Ease(d->gait, d->mood == STROLL, 4, seconds);
+    if (d->mood != STROLL || d->head > 0.3f) return; // lifts its head before setting off
+
+    float turn = d->turning;
+    float homeX = herd->homeX - d->x, homeZ = herd->homeZ - d->z;
+    float aside = cosf(d->heading) * homeZ - sinf(d->heading) * homeX; // positive if home is to the right
+    if (homeX * homeX + homeZ * homeZ > ROAM * ROAM) turn = aside > 0 ? 0.9f : -0.9f;
+    if (!Open(d->x + cosf(d->heading) * 3, d->z + sinf(d->heading) * 3)) turn = d->turning < 0 ? -1.8f : 1.8f;
+    d->heading += turn * seconds;
+
+    float x = d->x + cosf(d->heading) * WALK * seconds, z = d->z + sinf(d->heading) * WALK * seconds;
+    if (!Open(x, z)) return; // stays put and keeps turning
+    d->x = x, d->z = z;
+    d->phase = fmodf(d->phase + seconds * WALK * STANCE / (STRIDE * d->size), 1); // so planted hooves don't slide
+}
+
+void DeerUpdate(Vector3 eye, float seconds) {
+    WakeAndSleep(eye);
+    for (int i = 0; i < HERDS; i++)
+        for (int k = 0; k < herds[i].count; k++) Live(&herds[i].deer[k], &herds[i], seconds);
+}
+
+// --- Shape ------------------------------------------------------------------
+
+typedef struct { float x, y, z, paint; } DeerVertex;
+typedef enum { COAT, PALE, DARK, HORN } Paint;
+
+typedef struct {
+    DeerVertex *out;
+    int count;
+    Vector3 origin, forward, up, right; // the deer's own space, in camera-relative world space
+    float size;
+} Body;
+
+// Where a point in the deer's own space (x forward, y up, z right) is in the world
+static Vector3 Place(const Body *b, float x, float y, float z) {
+    Vector3 at = Vector3Add(Vector3Scale(b->forward, x * b->size), Vector3Scale(b->up, y * b->size));
+    return Vector3Add(b->origin, Vector3Add(at, Vector3Scale(b->right, z * b->size)));
+}
+
+// A six-sided tapering beam between two world points
+static void Beam(Body *b, Vector3 from, Vector3 to, float fromRadius, float toRadius, Paint paint) {
+    Vector3 axis = Vector3Normalize(Vector3Subtract(to, from));
+    Vector3 helper = fabsf(axis.y) < 0.9f ? (Vector3){0, 1, 0} : (Vector3){1, 0, 0};
+    Vector3 u = Vector3Normalize(Vector3CrossProduct(helper, axis)), w = Vector3CrossProduct(u, axis);
+    for (int i = 0; i < 6; i++) {
+        float a = i * PI / 3, c = (i + 1) * PI / 3;
+        Vector3 one = Vector3Add(Vector3Scale(u, cosf(a)), Vector3Scale(w, sinf(a)));
+        Vector3 two = Vector3Add(Vector3Scale(u, cosf(c)), Vector3Scale(w, sinf(c)));
+        Vector3 a0 = Vector3Add(from, Vector3Scale(one, fromRadius * b->size)), a1 = Vector3Add(to, Vector3Scale(one, toRadius * b->size));
+        Vector3 b0 = Vector3Add(from, Vector3Scale(two, fromRadius * b->size)), b1 = Vector3Add(to, Vector3Scale(two, toRadius * b->size));
+        Vector3 corners[6] = {b0, a0, a1, b0, a1, b1};
+        int first = fromRadius > 0 ? 0 : 3, last = toRadius > 0 ? 6 : 3;
+        for (int k = first; k < last; k++)
+            b->out[b->count++] = (DeerVertex){corners[k].x, corners[k].y, corners[k].z, (float)paint};
+    }
+}
+
+// How far ahead of its hip a hoof is, and how high it is lifted, at this point of the cycle
+static void Step(float phase, float *ahead, float *lift) {
+    if (phase < STANCE) {
+        *ahead = STRIDE * (0.5f - phase / STANCE); // planted: the body passes over it
+        *lift = 0;
+    } else {
+        float t = (phase - STANCE) / (1 - STANCE);
+        *ahead = STRIDE * (t - 0.5f);
+        *lift = 0.12f * sinf(t * PI);
+    }
+}
+
+static int Shape(const Deer *d, Vector3 eye, DeerVertex *out) {
+    float cosine = cosf(d->heading), sine = sinf(d->heading), s = d->size;
+    // The body tilts with the ground under its front and back legs
+    float front = TerrainBed(d->x + cosine * 0.38f * s, d->z + sine * 0.38f * s);
+    float back = TerrainBed(d->x - cosine * 0.42f * s, d->z - sine * 0.42f * s);
+    Body b = {.out = out, .size = s};
+    b.forward = Vector3Normalize((Vector3){cosine * 0.8f * s, front - back, sine * 0.8f * s});
+    b.right = (Vector3){-sine, 0, cosine};
+    b.up = Vector3CrossProduct(b.right, b.forward);
+    b.origin = (Vector3){d->x - eye.x, (front + back) / 2 - eye.y, d->z - eye.z};
+
+    // Trunk of the body: rump, hips, belly, chest, breast
+    Beam(&b, Place(&b, -0.62f, 0.82f, 0), Place(&b, -0.48f, 0.80f, 0), 0, 0.19f, PALE);
+    Beam(&b, Place(&b, -0.48f, 0.80f, 0), Place(&b, -0.05f, 0.76f, 0), 0.19f, 0.22f, COAT);
+    Beam(&b, Place(&b, -0.05f, 0.76f, 0), Place(&b, 0.36f, 0.79f, 0), 0.22f, 0.23f, COAT);
+    Beam(&b, Place(&b, 0.36f, 0.79f, 0), Place(&b, 0.54f, 0.80f, 0), 0.23f, 0, COAT);
+    Beam(&b, Place(&b, -0.58f, 0.88f, 0), Place(&b, -0.70f, 0.72f, 0), 0.06f, 0, PALE); // tail
+
+    // Neck and head, swinging down to graze
+    float tilt = Lerp(56, -58, d->head) * DEG2RAD;
+    float baseX = 0.42f, baseY = 0.86f;
+    float pollX = baseX + cosf(tilt) * 0.46f, pollY = baseY + sinf(tilt) * 0.46f;
+    Beam(&b, Place(&b, baseX, baseY, 0), Place(&b, pollX, pollY, 0), 0.155f, 0.085f, COAT);
+    float nose = Lerp(-18, -75, d->head) * DEG2RAD;
+    float eyeX = pollX + cosf(nose) * 0.12f, eyeY = pollY + sinf(nose) * 0.12f;
+    float tipX = pollX + cosf(nose) * 0.30f, tipY = pollY + sinf(nose) * 0.30f;
+    Beam(&b, Place(&b, pollX - cosf(nose) * 0.08f, pollY - sinf(nose) * 0.08f, 0), Place(&b, eyeX, eyeY, 0), 0, 0.095f, COAT);
+    Beam(&b, Place(&b, eyeX, eyeY, 0), Place(&b, tipX, tipY, 0), 0.095f, 0.042f, COAT);
+    Beam(&b, Place(&b, tipX, tipY, 0), Place(&b, tipX + cosf(nose) * 0.04f, tipY + sinf(nose) * 0.04f, 0), 0.042f, 0, DARK);
+    for (int side = -1; side <= 1; side += 2) {
+        Beam(&b, Place(&b, pollX, pollY + 0.05f, 0.05f * side), Place(&b, pollX - 0.05f, pollY + 0.21f, 0.15f * side), 0.035f, 0, COAT); // ear
+        if (!d->antlers) continue;
+        Vector3 root = Place(&b, pollX + 0.02f, pollY + 0.06f, 0.035f * side);
+        Vector3 bend = Place(&b, pollX - 0.08f, pollY + 0.30f, 0.20f * side);
+        Vector3 end = Place(&b, pollX + 0.12f, pollY + 0.45f, 0.20f * side);
+        Beam(&b, root, bend, 0.028f, 0.02f, HORN);
+        Beam(&b, bend, end, 0.02f, 0, HORN);
+        Beam(&b, bend, Place(&b, pollX - 0.14f, pollY + 0.48f, 0.25f * side), 0.018f, 0, HORN);
+    }
+
+    // Legs walk one at a time: left hind, left fore, right hind, right fore
+    static const struct { float x, z, offset; bool hind; } legs[4] = {
+        {-0.42f, -0.13f, 0.00f, true}, {0.38f, -0.12f, 0.75f, false}, {-0.42f, 0.13f, 0.50f, true}, {0.38f, 0.12f, 0.25f, false}};
+    for (int i = 0; i < 4; i++) {
+        float ahead, lift;
+        Step(fmodf(d->phase + legs[i].offset, 1), &ahead, &lift);
+        ahead *= d->gait, lift *= d->gait;
+        float along = legs[i].x + ahead;
+        float fx = d->x + (cosine * along - sine * legs[i].z) * s, fz = d->z + (sine * along + cosine * legs[i].z) * s;
+        Vector3 hoof = {fx - eye.x, TerrainBed(fx, fz) + lift * s - eye.y, fz - eye.z}; // each on its own ground
+        Vector3 top = Place(&b, legs[i].x, 0.74f, legs[i].z);
+        Vector3 knee = Vector3Lerp(top, hoof, 0.52f); // hocks point back, fore knees lift forwards
+        knee = Vector3Add(knee, Vector3Scale(b.forward, (legs[i].hind ? -0.13f : 0.015f + lift * 1.2f) * s));
+        Vector3 ankle = Vector3Add(hoof, (Vector3){0, 0.07f * s, 0});
+        Beam(&b, top, knee, legs[i].hind ? 0.10f : 0.075f, 0.035f, COAT);
+        Beam(&b, knee, ankle, 0.035f, 0.024f, COAT);
+        Beam(&b, ankle, hoof, 0.028f, 0.038f, DARK);
+    }
+    return b.count;
+}
+
+// --- Drawing ----------------------------------------------------------------
+
+#define MOST_VERTICES (HERDS * HERD_MOST * DEER_VERTICES)
+
+static const char *deerVertexShader =
+    "#version 330\n"
+    "layout(location = 0) in vec4 vertex;\n" // position relative to the camera, and paint
+    "uniform mat4 mvp;\n"
+    "out vec3 position;\n"
+    "flat out float paint;\n"
+    "void main() {\n"
+    "    position = vertex.xyz;\n"
+    "    paint = vertex.w;\n"
+    "    gl_Position = mvp * vec4(position, 1.0);\n"
+    "}\n";
+
+static const char *deerFragmentShader =
+    "#version 330\n"
+    "in vec3 position;\n"
+    "flat in float paint;\n"
+    "out vec4 color;\n"
+    SHADE_GLSL
+    "void main() {\n"
+    "    vec3 normal = normalize(cross(dFdx(position), dFdy(position)));\n"
+    "    vec3 c = paint < 0.5 ? vec3(0.170, 0.085, 0.038)\n" // coat
+    "           : paint < 1.5 ? vec3(0.42, 0.37, 0.28)\n"    // rump and tail
+    "           : paint < 2.5 ? vec3(0.025, 0.018, 0.014)\n" // nose and hooves
+    "                         : vec3(0.23, 0.18, 0.11);\n"   // antlers
+    "    color = finish(haze(c * lightOn(normal, sunShare(position, normal)), position));\n"
+    "}\n";
+
+static WorldShader deerShader, deerShadowShader;
+// Two buffers taken in turn: refilling one the graphics chip is still reading stalls the frame
+static unsigned int vaos[2], vbos[2];
+static int turn, built;
+static DeerVertex *shapes;
+
+void DeerLoad(void) {
+    deerShader = WorldShaderLoad("deer", deerVertexShader, deerFragmentShader);
+    deerShadowShader = WorldShaderLoad("deer shadow", deerVertexShader, SHADOW_FRAGMENT);
+    shapes = MemAlloc(MOST_VERTICES * sizeof(DeerVertex));
+    for (int i = 0; i < 2; i++) {
+        vaos[i] = rlLoadVertexArray();
+        rlEnableVertexArray(vaos[i]);
+        vbos[i] = rlLoadVertexBuffer(NULL, MOST_VERTICES * (int)sizeof(DeerVertex), true);
+        rlSetVertexAttribute(0, 4, RL_FLOAT, false, sizeof(DeerVertex), 0);
+        rlEnableVertexAttribute(0);
+    }
+    rlDisableVertexArray();
+}
+
+void DeerBuild(Vector3 eye) {
+    built = 0;
+    for (int i = 0; i < HERDS; i++)
+        for (int k = 0; k < herds[i].count; k++) built += Shape(&herds[i].deer[k], eye, shapes + built);
+    turn = !turn;
+    if (built) rlUpdateVertexBuffer(vbos[turn], shapes, built * (int)sizeof(DeerVertex), 0);
+}
+
+void DeerDraw(Matrix mvp, bool shadow) {
+    if (!built) return;
+    WorldShaderUse(shadow ? &deerShadowShader : &deerShader, mvp);
+    rlEnableVertexArray(vaos[turn]);
+    rlDrawVertexArray(0, built);
+}
+
+void DeerUnload(void) {
+    for (int i = 0; i < 2; i++) {
+        rlUnloadVertexArray(vaos[i]);
+        rlUnloadVertexBuffer(vbos[i]);
+    }
+    UnloadShader(deerShader.shader);
+    UnloadShader(deerShadowShader.shader);
+    MemFree(shapes);
+}

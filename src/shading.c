@@ -190,7 +190,7 @@ void WorldShaderUse(const WorldShader *s, Matrix mvp) { // names a shader doesn'
     rlEnableShader(s->shader.id);
     rlSetUniformMatrix(s->mvp, mvp);
     rlSetUniform(s->time, &frameTime, RL_SHADER_UNIFORM_FLOAT, 1); // tree shadows sway too
-    if (s->noise < 0) return; // only casting shadows
+    if (s->daylight < 0) return; // only casting shadows
     rlSetUniformMatrix(s->sunMvp, sunMvp);
     rlSetUniform(s->daylight, &current, RL_SHADER_UNIFORM_VEC3, sizeof current / sizeof(Vector3));
     rlSetUniform(s->eye, &wrappedEye, RL_SHADER_UNIFORM_VEC2, 1);

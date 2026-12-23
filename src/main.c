@@ -1,3 +1,4 @@
+#include "deer.h"
 #include "player.h"
 #include "raylib.h"
 #include "rlgl.h"
@@ -58,6 +59,7 @@ int main(void) {
         Camera3D view = headBob ? PlayerView(&player) : player.camera;
         Vector3 eye = view.position;
         TerrainUpdate(eye);
+        DeerUpdate(eye, seconds);
 
         BeginDrawing();
         ClearBackground(BLACK);

@@ -1,4 +1,5 @@
 #include "terrain.h"
+#include "deer.h"
 #include "grass.h"
 #include "noise.h"
 #include "props.h"
@@ -313,6 +314,7 @@ void TerrainLoad(Vector3 eye) {
     landShadowOrigin = GetShaderLocation(landShadowShader.shader, "origin");
     sharedIndices = LoadIndices();
     PropsLoad();
+    DeerLoad();
 
     nearbyCount = 0;
     for (int z = -VIEW_CHUNKS; z <= VIEW_CHUNKS; z++)
@@ -354,6 +356,7 @@ static int DrawVisible(Matrix mvp, Vector3 eye, bool shadow) {
         drawn++;
     }
     PropsDraw(mvp, shadow);
+    DeerDraw(mvp, shadow);
     return drawn;
 }
 
@@ -412,6 +415,7 @@ int TerrainDraw(Vector3 eye) {
 
     rlDrawRenderBatchActive(); // anything raylib has queued goes first
     ShadingFrame(eye);
+    DeerBuild(eye);
     DrawVisible(ShadowBegin(), eye, true);
     ShadowEnd();
     int drawn = DrawVisible(mvp, eye, false);
@@ -431,6 +435,7 @@ void TerrainUnload(void) {
         *chunk = (Chunk){0};
     }
     PropsUnload();
+    DeerUnload();
     rlUnloadVertexBuffer(sharedIndices);
     UnloadShader(landShader.shader);
     UnloadShader(landShadowShader.shader);
