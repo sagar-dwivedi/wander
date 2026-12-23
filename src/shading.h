@@ -12,6 +12,8 @@
 #define TO_STRING(...) STRING(__VA_ARGS__)
 #define SHADOW_RANGE 120 // units around the camera that have shadows
 #define FOG_DISTANCE 180 // how far can be seen in thick fog
+#define CLOUD_HEIGHT 250 // the layer the clouds float in
+#define CLOUD_SPAN 2048  // the cloud pattern repeats after this distance
 #define SHADOW_DEPTH 500 // how far towards the sun something can be and still cast one
 
 // The light at one time of day. All Vector3, so shaders take it as one array of vec3.
@@ -26,13 +28,15 @@ typedef struct {
 } Daylight;
 
 Daylight DaylightAt(float hour);     // hour from 0 to 24; the sun rises at 6 and sets at 18
+// Where the cloud pattern sits over the eye (xy, in repeats of the pattern), and the eye's height (z)
+Vector3 CloudsAt(Vector3 eye, const double drift[2]);
 Daylight Weathered(Daylight clear, Weather weather); // the same hour under that sky
 void ShadingSetHour(float hour);     // used from the next ShadingFrame on
 void ShadingSetWeather(Weather weather); // from the next ShadingSetHour on
 
 typedef struct {
     Shader shader;
-    int mvp, sunMvp, eye, time, wind, noise, shadowMap, daylight;
+    int mvp, sunMvp, eye, time, wind, noise, shadowMap, daylight, cloudAt;
 } WorldShader;
 
 void ShadingLoad(void); // needs an open window
@@ -72,6 +76,20 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "uniform vec3 daylight[10];\n"    /* a Daylight */ \
     "#define SUN daylight[0]\n" \
     "#define SUNLIGHT daylight[1]\n" \
+    "uniform vec3 cloudAt;\n" \
+    "\n" \
+    "float cloudNoise(vec2 p) {\n" /* shared by the clouds in the sky and their shadows */ \
+    "    return texture(noise, p).r * 0.6 + texture(noise, p * 3.0 + 0.3).r * 0.27 + texture(noise, p * 9.0).g * 0.13;\n" \
+    "}\n" \
+    "float cloudThickness(float d) {\n" /* 0 is blue sky */ \
+    "    float cover = daylight[9].x;\n" \
+    "    return smoothstep(mix(0.50, 0.12, cover), mix(0.72, 0.45, cover), d);\n" \
+    "}\n" \
+    "float cloudShade(vec3 position) {\n" /* share of the sun let through by the cloud towards it */ \
+    "    vec2 up = position.xz + SUN.xz / (SUN.y + 0.1) * (" TO_STRING(CLOUD_HEIGHT) ".0 - cloudAt.z - position.y);\n" \
+    "    float cover = daylight[9].x;\n" /* a covered sky has already dimmed the sun */ \
+    "    return 1.0 - 0.75 * cloudThickness(cloudNoise(cloudAt.xy + up / " TO_STRING(CLOUD_SPAN) ".0)) * (1.0 - cover * cover);\n" \
+    "}\n" \
     "\n" \
     "vec3 skyColor(vec3 dir) {\n" \
     "    vec3 c = mix(daylight[2], daylight[3], exp(-3.5 * max(dir.y, 0.0)));\n" \
@@ -83,14 +101,15 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "float sunShare(vec3 position, vec3 normal) {\n" /* 0 in full shadow, 1 in full sun */ \
     "    vec4 s = sunMvp * vec4(position + normal * 0.15, 1.0);\n" \
     "    float edge = max(abs(s.x), abs(s.y));\n" \
-    "    if (edge >= 1.0) return 1.0;\n" \
+    "    float open = cloudShade(position);\n" \
+    "    if (edge >= 1.0) return open;\n" \
     "    vec3 q = s.xyz * 0.5 + 0.5;\n" \
     "    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));\n" \
     "    float lit = 0.0;\n" \
     "    for (int y = -1; y <= 1; y++)\n" \
     "        for (int x = -1; x <= 1; x++)\n" \
     "            lit += step(q.z - 0.09 / float(" TO_STRING(SHADOW_DEPTH) "), textureLod(shadowMap, q.xy + vec2(x, y) * texel, 0.0).r);\n" \
-    "    return mix(lit / 9.0, 1.0, smoothstep(0.8, 1.0, edge));\n" \
+    "    return mix(lit / 9.0, 1.0, smoothstep(0.8, 1.0, edge)) * open;\n" \
     "}\n" \
     "vec3 lightOn(vec3 normal, float sun) {\n" \
     "    vec3 light = SUNLIGHT * sun * max(dot(normal, SUN), 0.0) + skyLight(normal);\n" \

@@ -41,6 +41,13 @@ int main(void) {
     assert(now2.wet < 0.01f);
     assert(SnowShare(20) == 0 && SnowShare(SNOW_LINE + 20) == 1);
 
+    // Clouds stay over their places as you walk, repeat without a seam, and move with the drift
+    double still[2] = {0, 0}, moved[2] = {0.25, 0};
+    Vector3 here = CloudsAt((Vector3){100, 10, 200}, still), there = CloudsAt((Vector3){100 + CLOUD_SPAN, 10, 200 - CLOUD_SPAN}, still);
+    assert(Vector3Distance(here, there) < 0.0001f);
+    assert(fabsf(CloudsAt((Vector3){100 + CLOUD_SPAN / 4, 10, 200}, moved).x - here.x) < 0.0001f);
+    assert(here.z == 10 && CloudsAt((Vector3){-5, 0, -5}, still).x > 0.99f);
+
     for (float hour = 0; hour < 24; hour += 0.25f) {
         Daylight fine = DaylightAt(hour), same = Weathered(fine, WeatherOf(WEATHER_CLEAR));
         assert(memcmp(&fine, &same, sizeof fine) == 0); // a clear day looks as before

@@ -80,6 +80,8 @@ static WorldShader skyShader;
 static Matrix sunMvp;
 static Vector2 wrappedEye;
 static float frameTime;
+static double cloudDrift[2]; // how far the wind has carried the clouds, in repeats of the pattern
+static Vector3 cloudsAt;
 
 static const char *skyVertexShader =
     "#version 330\n"
@@ -110,9 +112,9 @@ static const char *skyFragmentShader =
     "    c += vec3(0.9, 0.95, 1.1) * star * fract(pick * 977.0) * night * smoothstep(0.0, 0.2, dir.y);\n"
     "    float moon = smoothstep(0.99975, 0.99982, -sun);\n"
     "    c += vec3(1.5, 1.6, 1.8) * moon * above * night * open * (0.7 + 0.6 * texture(noise, dir.xz * 9.0).g);\n"
-    "    vec2 p = dir.xz / (max(dir.y, 0.0) + 0.1) * 0.12 - time * vec2(0.00094, 0.00065);\n" // clouds on a flat layer above, drifting with the wind
-    "    float d = texture(noise, p).r * 0.6 + texture(noise, p * 3.0 + 0.3).r * 0.27 + texture(noise, p * 9.0).g * 0.13;\n"
-    "    float cloud = smoothstep(mix(0.50, 0.12, cover), mix(0.72, 0.45, cover), d) * smoothstep(0.02, 0.22, dir.y);\n"
+    "    float rise = max(" TO_STRING(CLOUD_HEIGHT) ".0 - cloudAt.z, 60.0) / " TO_STRING(CLOUD_SPAN) ".0;\n" // the flat layer they're on
+    "    float d = cloudNoise(cloudAt.xy + dir.xz / (max(dir.y, 0.0) + 0.1) * rise);\n"
+    "    float cloud = cloudThickness(d) * smoothstep(0.02, 0.22, dir.y);\n"
     "    vec3 bright = daylight[5] * 1.2 + SUNLIGHT * 0.36 + daylight[4] * 0.3;\n"
     "    vec3 lit = mix(bright, daylight[5] * 1.3, smoothstep(0.55, 0.95, d));\n" // thick parts are greyer
     "    lit += daylight[4] * 2.0 * pow(max(sun, 0.0), 24.0);\n"
@@ -135,6 +137,7 @@ WorldShader WorldShaderLoad(const char *name, const char *vertex, const char *fr
         .noise = GetShaderLocation(shader, "noise"),
         .shadowMap = GetShaderLocation(shader, "shadowMap"),
         .daylight = GetShaderLocation(shader, "daylight"),
+        .cloudAt = GetShaderLocation(shader, "cloudAt"),
     };
 }
 
@@ -195,8 +198,18 @@ void ShadingUnload(void) {
     rlUnloadFramebuffer(shadowBuffer); // also frees its depth texture
 }
 
+Vector3 CloudsAt(Vector3 eye, const double drift[2]) {
+    double x = (double)eye.x / CLOUD_SPAN - drift[0], z = (double)eye.z / CLOUD_SPAN - drift[1];
+    return (Vector3){(float)(x - floor(x)), (float)(z - floor(z)), eye.y};
+}
+
 void ShadingFrame(Vector3 eye) {
     frameTime = (float)GetTime();
+    // Added up frame by frame, so a change of wind doesn't make the clouds jump
+    double carried = sky.wind * fminf(GetFrameTime(), 0.1f);
+    cloudDrift[0] = fmod(cloudDrift[0] + 0.0028 * carried, 1.0);
+    cloudDrift[1] = fmod(cloudDrift[1] + 0.0019 * carried, 1.0);
+    cloudsAt = CloudsAt(eye, cloudDrift);
     wrappedEye = (Vector2){fmodf(eye.x, EYE_WRAP), fmodf(eye.z, EYE_WRAP)};
 
     // Look from the sun towards the camera. Moving only by whole shadow pixels stops shadow edges crawling.
@@ -222,6 +235,7 @@ void WorldShaderUse(const WorldShader *s, Matrix mvp) { // names a shader doesn'
     rlSetUniformMatrix(s->sunMvp, sunMvp);
     rlSetUniform(s->daylight, &current, RL_SHADER_UNIFORM_VEC3, sizeof current / sizeof(Vector3));
     rlSetUniform(s->eye, &wrappedEye, RL_SHADER_UNIFORM_VEC2, 1);
+    rlSetUniform(s->cloudAt, &cloudsAt, RL_SHADER_UNIFORM_VEC3, 1);
     BindTexture(1, noiseTexture.id, s->noise);
     BindTexture(2, shadowTexture, s->shadowMap);
     rlActiveTextureSlot(0); // where raylib expects it
