@@ -59,6 +59,28 @@ int main(void) {
     MinimapMark((Vector3){500, 0, 0});
     assert(markCount == MARKS - 1 && marks[3].x == 400 && marks[4].x == 600);
 
+    // Marks come back as they were, in a file of the test's own
+    snprintf(marksPath, sizeof marksPath, "build/marks-test.txt");
+    MinimapMark((Vector3){-1234.5678f, 0, 98765.43f});
+    Vector2 kept[MARKS];
+    int count = markCount;
+    memcpy(kept, marks, sizeof kept);
+    memset(marks, 0, sizeof marks);
+    LoadMarks();
+    assert(markCount == count && !memcmp(kept, marks, count * sizeof *marks));
+    while (markCount) MinimapMark((Vector3){marks[0].x, 0, marks[0].y}); // removing them all is kept too
+    LoadMarks();
+    assert(markCount == 0);
+    SaveFileText(marksPath, "10 20\n30 nonsense\n40 50\n"); // damaged: keeps what came before
+    LoadMarks();
+    assert(markCount == 1 && marks[0].x == 10 && marks[0].y == 20);
+    SaveFileText(marksPath, "nan 5\n");
+    LoadMarks();
+    assert(markCount == 0);
+    remove(marksPath);
+    LoadMarks(); // no file yet
+    assert(markCount == 0);
+
     puts("minimap tests passed");
     return 0;
 }

@@ -39,10 +39,11 @@ int main(void) {
     DisableCursor(); // capture the mouse for looking around
     rlSetClipPlanes(0.3, VIEW_DISTANCE); // near enough not to cut into steep hillsides
 
-    TerrainSeed(1); // change this number for a different world
+    const unsigned int seed = 1; // change this number for a different world
+    TerrainSeed(seed);
     Player player = PlayerSpawn();
     TerrainLoad(player.camera.position);
-    MinimapLoad(player.camera.position);
+    MinimapLoad(player.camera.position, seed);
     RainLoad();
     SoundLoad();
     bool muted = false;

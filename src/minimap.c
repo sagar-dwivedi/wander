@@ -4,6 +4,8 @@
 #include "rlgl.h"
 #include "terrain.h"
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #define MAP_SIDE 128      // dots per side; must be a power of two
 #define MAP_REACH 480.0f  // units from the middle to the rim
@@ -24,6 +26,7 @@ _Static_assert(MAP_REACH / PROP_CELL + 2 <= MAP_SIDE / 2, "the rim must stay ins
 #define MARK_NEAR 25.0f // marking again within this many units removes the mark
 static Vector2 marks[MARKS]; // world x and z, oldest first
 static int markCount;
+static char marksPath[512]; // where they are kept; empty to keep them only for this game
 
 static Color CellColor(int cellX, int cellZ) {
     float x = (cellX + 0.5f) * PROP_CELL, z = (cellZ + 0.5f) * PROP_CELL;
@@ -64,7 +67,45 @@ static int Refresh(int cellX, int cellZ, int limit) {
 
 static int CellOf(float v) { return (int)floorf(v / PROP_CELL); }
 
-void MinimapLoad(Vector3 eye) {
+// One mark a line: x then z
+static void SaveMarks(void) {
+    if (!marksPath[0]) return;
+    char text[MARKS * 40] = "", fresh[sizeof marksPath + 4];
+    for (int i = 0, used = 0; i < markCount; i++) {
+        used += snprintf(text + used, sizeof text - used, "%.9g %.9g\n", marks[i].x, marks[i].y);
+    }
+    // Written beside the old file, then swapped in, so a crash can't leave half a file
+    snprintf(fresh, sizeof fresh, "%s.new", marksPath);
+    if (!SaveFileText(fresh, text) || rename(fresh, marksPath) != 0) TraceLog(LOG_WARNING, "Could not save marks to %s", marksPath);
+}
+
+static void LoadMarks(void) {
+    markCount = 0;
+    if (!FileExists(marksPath) || GetFileLength(marksPath) == 0) return;
+    char *text = LoadFileText(marksPath);
+    if (!text) return;
+    char *at = text, *end;
+    while (markCount < MARKS) { // stops at anything that isn't a pair of numbers
+        Vector2 mark;
+        mark.x = strtof(at, &end);
+        if (end == at) break;
+        at = end;
+        mark.y = strtof(at, &end);
+        if (end == at || !isfinite(mark.x) || !isfinite(mark.y)) break;
+        at = end;
+        marks[markCount++] = mark;
+    }
+    UnloadFileText(text);
+}
+
+void MinimapLoad(Vector3 eye, unsigned int seed) {
+    const char *home = getenv("HOME");
+    if (home) {
+        const char *folder = TextFormat("%s/Library/Application Support/Wander", home);
+        MakeDirectory(folder);
+        snprintf(marksPath, sizeof marksPath, "%s/marks-%u.txt", folder, seed);
+        LoadMarks();
+    }
     for (int i = 0; i < MAP_SIDE * MAP_SIDE; i++) shownCells[i / MAP_SIDE][i % MAP_SIDE].x = 1 << 30; // nothing worked out yet
     behind = true;
     Refresh(CellOf(eye.x), CellOf(eye.z), MAP_SIDE * MAP_SIDE);
@@ -84,6 +125,7 @@ void MinimapMark(Vector3 place) {
         for (int i = gone; i < markCount; i++) marks[i] = marks[i + 1];
     }
     if (!removing) marks[markCount++] = here;
+    SaveMarks();
 }
 
 // Where a mark goes on screen, from the middle of the map. Those out of reach sit on the rim.
