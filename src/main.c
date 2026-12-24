@@ -1,4 +1,5 @@
 #include "deer.h"
+#include "minimap.h"
 #include "player.h"
 #include "rain.h"
 #include "raylib.h"
@@ -41,6 +42,7 @@ int main(void) {
     TerrainSeed(1); // change this number for a different world
     Player player = PlayerSpawn();
     TerrainLoad(player.camera.position);
+    MinimapLoad(player.camera.position);
     RainLoad();
     SoundLoad();
     bool muted = false;
@@ -84,6 +86,7 @@ int main(void) {
                                          : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, B head bob, M mute, Esc quit";
         DrawText(help, 11, 11, 20, BLACK); // dark edge, readable by day and by night
         DrawText(help, 10, 10, 20, RAYWHITE);
+        MinimapDraw(&player.camera);
         if (held >= 0) {
             const char *note = TextFormat("Weather held: %s (V for next)", weatherNames[held]);
             DrawText(note, 11, showStats ? 86 : 36, 20, BLACK);
@@ -100,6 +103,7 @@ int main(void) {
 
     SoundUnload();
     RainUnload();
+    MinimapUnload();
     TerrainUnload();
     CloseWindow();
     return 0;

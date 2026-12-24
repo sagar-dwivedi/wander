@@ -1,0 +1,112 @@
+#include "minimap.h"
+#include "props.h"
+#include "raymath.h"
+#include "rlgl.h"
+#include "terrain.h"
+#include <math.h>
+
+#define MAP_SIDE 128      // dots per side; must be a power of two
+#define MAP_REACH 480.0f  // units from the middle to the rim
+#define MAP_RADIUS 90.0f  // on screen
+#define MAP_MARGIN 20.0f
+#define DOTS_PER_FRAME 256 // most worked out in one frame; flying flat out needs about 90
+
+// One dot covers one prop cell. The map wraps around as the land's chunks do: cell (x, z)
+// always lives at dot (x % MAP_SIDE, z % MAP_SIDE), so moving only works out what is new.
+static Color dots[MAP_SIDE][MAP_SIDE];
+static struct { int x, z; } shownCells[MAP_SIDE][MAP_SIDE]; // which cell each dot shows
+static int middleX, middleZ;
+static bool behind; // some dots still show old land
+static Texture2D mapTexture;
+_Static_assert(MAP_REACH / PROP_CELL + 2 <= MAP_SIDE / 2, "the rim must stay inside the dots");
+
+static Color CellColor(int cellX, int cellZ) {
+    float x = (cellX + 0.5f) * PROP_CELL, z = (cellZ + 0.5f) * PROP_CELL;
+    float height = TerrainBed(x, z);
+    if (height < 0) return ColorLerp((Color){96, 158, 190, 255}, (Color){38, 84, 128, 255}, fminf(-height / 8, 1));
+
+    float east = (TerrainBed(x + 4, z) - height) / 4, south = (TerrainBed(x, z + 4) - height) / 4;
+    Prop prop;
+    Color c = height > SNOW_LINE ? (Color){226, 232, 240, 255}
+            : height > TREE_LINE || hypotf(east, south) > 0.9f ? (Color){134, 128, 118, 255}
+            : height < 2 ? (Color){204, 188, 138, 255}
+            : PropInCell(cellX, cellZ, &prop) && PropIsTree(prop.kind) ? (Color){52, 92, 48, 255}
+                                                                      : (Color){118, 152, 78, 255};
+    return ColorBrightness(c, Clamp((east + south) * 0.45f, -0.45f, 0.3f)); // lit from the north-west, as maps are
+}
+
+// Brings dots up to date around a cell, at most limit of them. Returns how many changed.
+static int Refresh(int cellX, int cellZ, int limit) {
+    if (cellX == middleX && cellZ == middleZ && !behind) return 0;
+    middleX = cellX, middleZ = cellZ;
+    behind = false;
+    int changed = 0, west = cellX - MAP_SIDE / 2, north = cellZ - MAP_SIDE / 2;
+    for (int z = north; z < north + MAP_SIDE; z++) {
+        for (int x = west; x < west + MAP_SIDE; x++) {
+            int column = x & (MAP_SIDE - 1), row = z & (MAP_SIDE - 1);
+            if (shownCells[row][column].x == x && shownCells[row][column].z == z) continue;
+            if (changed == limit) {
+                behind = true;
+                return changed;
+            }
+            dots[row][column] = CellColor(x, z);
+            shownCells[row][column].x = x, shownCells[row][column].z = z;
+            changed++;
+        }
+    }
+    return changed;
+}
+
+static int CellOf(float v) { return (int)floorf(v / PROP_CELL); }
+
+void MinimapLoad(Vector3 eye) {
+    for (int i = 0; i < MAP_SIDE * MAP_SIDE; i++) shownCells[i / MAP_SIDE][i % MAP_SIDE].x = 1 << 30; // nothing worked out yet
+    behind = true;
+    Refresh(CellOf(eye.x), CellOf(eye.z), MAP_SIDE * MAP_SIDE);
+    mapTexture = LoadTextureFromImage((Image){dots, MAP_SIDE, MAP_SIDE, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});
+    SetTextureFilter(mapTexture, TEXTURE_FILTER_BILINEAR);
+    SetTextureWrap(mapTexture, TEXTURE_WRAP_REPEAT);
+}
+
+static void MapPoint(Vector2 middle, Vector2 at, float angle, float radius) {
+    float x = cosf(angle) * radius, y = sinf(angle) * radius, scale = MAP_REACH / (MAP_RADIUS * PROP_CELL * MAP_SIDE);
+    rlTexCoord2f(at.x + x * scale, at.y + y * scale);
+    rlVertex2f(middle.x + x, middle.y + y);
+}
+
+void MinimapDraw(const Camera3D *camera) {
+    Vector3 eye = camera->position;
+    if (Refresh(CellOf(eye.x), CellOf(eye.z), DOTS_PER_FRAME)) UpdateTexture(mapTexture, dots);
+
+    Vector2 middle = {GetScreenWidth() - MAP_MARGIN - MAP_RADIUS, GetScreenHeight() - MAP_MARGIN - MAP_RADIUS};
+    // Where the eye is in the wrapped texture, kept small so far from the origin stays sharp
+    float span = PROP_CELL * MAP_SIDE;
+    Vector2 at = {fmodf(eye.x, span) / span, fmodf(eye.z, span) / span};
+    DrawCircleV(middle, MAP_RADIUS + 3, (Color){20, 24, 28, 200});
+    rlSetTexture(mapTexture.id);
+    rlBegin(RL_QUADS); // as raylib draws circles: each quad is two slices
+    rlColor4ub(255, 255, 255, 235);
+    const float slice = 2 * PI / 64;
+    for (int i = 0; i < 64; i += 2) {
+        MapPoint(middle, at, 0, 0);
+        MapPoint(middle, at, (i + 2) * slice, MAP_RADIUS);
+        MapPoint(middle, at, (i + 1) * slice, MAP_RADIUS);
+        MapPoint(middle, at, i * slice, MAP_RADIUS);
+    }
+    rlEnd();
+    rlSetTexture(0);
+
+    // An arrow the way the player faces. The sun rises at +x, so north is -z: up on the map.
+    Vector2 ahead = Vector2Normalize((Vector2){camera->target.x - eye.x, camera->target.z - eye.z}), side = {-ahead.y, ahead.x};
+    for (int edge = 1; edge >= 0; edge--) { // a dark one behind, a little larger
+        float size = edge ? 14 : 10;
+        Vector2 tip = Vector2Add(middle, Vector2Scale(ahead, size)), back = Vector2Subtract(middle, Vector2Scale(ahead, size * 0.7f));
+        Vector2 wing = Vector2Scale(side, size * 0.55f);
+        DrawTriangle(tip, Vector2Subtract(back, wing), Vector2Add(back, wing), edge ? BLACK : RAYWHITE);
+    }
+    int x = (int)middle.x - MeasureText("N", 20) / 2, y = (int)(middle.y - MAP_RADIUS) + 4;
+    DrawText("N", x + 1, y + 1, 20, BLACK);
+    DrawText("N", x, y, 20, RAYWHITE);
+}
+
+void MinimapUnload(void) { UnloadTexture(mapTexture); }

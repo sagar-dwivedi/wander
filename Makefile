@@ -20,7 +20,7 @@ build/wander-debug: $(SRC) $(HDR) Makefile
 	@mkdir -p build
 	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined $(SRC) -o $@ $(LDLIBS)
 
-test: build/terrain-test build/props-test build/player-test build/sound-test build/daylight-test build/deer-test build/weather-test
+test: build/terrain-test build/props-test build/player-test build/sound-test build/daylight-test build/deer-test build/weather-test build/minimap-test
 	./build/terrain-test
 	./build/props-test
 	./build/player-test
@@ -28,6 +28,7 @@ test: build/terrain-test build/props-test build/player-test build/sound-test bui
 	./build/daylight-test
 	./build/deer-test
 	./build/weather-test
+	./build/minimap-test
 
 # Each test includes the .c files it checks
 build/%-test: tests/%_test.c $(SRC) $(HDR) Makefile
