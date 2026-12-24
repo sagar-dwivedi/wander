@@ -164,14 +164,30 @@ int main(void) {
     Subject(&fled);
     float oldX = fled->homeX, oldZ = fled->homeZ;
     int cellX = fled->cellX, cellZ = fled->cellZ;
-    fled->homeX += 150;
+    for (int k = 0; k < fled->count; k++) fled->deer[k].x += 150;
     for (int far = 0; far < 2; far++) { // standing by the old home's side, then by the herd
-        DeerUpdate((Vector3){far ? oldX + 400 : oldX - 110, 500, oldZ}, 0);
+        DeerUpdate((Vector3){far ? oldX + 330 : oldX - 110, 500, oldZ}, 0);
         int copies = 0;
         for (int i = 0; i < HERDS; i++)
-            if (herds[i].count && herds[i].cellX == cellX && herds[i].cellZ == cellZ) copies++, assert(herds[i].homeX == oldX + 150);
+            if (herds[i].count && herds[i].cellX == cellX && herds[i].cellZ == cellZ) copies++, assert(herds[i].deer[0].x > oldX + 100);
         assert(copies == 1);
     }
+    Fresh();
+    DeerUpdate(eye, 0);
+
+    // Chased for a minute, a herd is still there however far it has run from home
+    Herd *chased;
+    Deer *prey = Subject(&chased);
+    float homeX = chased->homeX, homeZ = chased->homeZ, ranTo = 0;
+    Vector3 hunter = Standing(prey->x + 20, prey->z);
+    for (int i = 0; i < 60 * 30; i++) {
+        float dx = prey->x - hunter.x, dz = prey->z - hunter.z, gap = hypotf(dx, dz);
+        if (gap > 4) hunter = Standing(hunter.x + dx / gap * 16 / 30, hunter.z + dz / gap * 16 / 30);
+        DeerUpdate(hunter, 1 / 30.0f);
+        assert(chased->count > 0);
+        ranTo = fmaxf(ranTo, hypotf(prey->x - homeX, prey->z - homeZ));
+    }
+    assert(ranTo > SLEEP_RANGE + 100);
     Fresh();
     DeerUpdate(eye, 0);
 

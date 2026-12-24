@@ -194,6 +194,9 @@ int main(void) {
     for (int i = 0; i < 200; i++) PlayerUpdate(&p, (PlayerInput){.move = {1, 0, -1}, .fast = true}, 0.1f);
     assert(Feet(&p) >= TerrainHeight(p.camera.position.x, p.camera.position.z) - 0.001f);
     for (int i = 0; i < 20; i++) PlayerUpdate(&p, (PlayerInput){.move = {0, 0, 1}}, 0.1f);
+    for (int i = 0; i < 100; i++) PlayerUpdate(&p, (PlayerInput){.move = {0, 0, 1}, .fast = true}, 0.1f);
+    assert(fabsf(p.camera.position.y - CEILING) < 0.01f); // nor out of sight of the land
+    for (int i = 0; i < 100 && Feet(&p) > 60; i++) PlayerUpdate(&p, (PlayerInput){.move = {0, 0, -1}}, 0.1f);
     p.flying = false;
     PlayerUpdate(&p, (PlayerInput){0}, 0.1f);
     assert(!p.grounded && p.riseSpeed < 0);

@@ -10,6 +10,7 @@
 #define RUN_SPEED 16.0f
 #define FLY_SPEED 40.0f
 #define FLY_FAST_SPEED 160.0f
+#define CEILING 400.0f // above the highest peaks; much higher and haze hides the land
 #define JUMP_SPEED 9.0f // with this gravity, a jump is 1.8 units high
 #define GRAVITY 22.0f
 #define FLOAT_DEPTH 1.0f // how deep the player's feet sink before they float
@@ -64,7 +65,7 @@ static void Fly(Player *player, PlayerInput input, float seconds) {
     UpdateCameraPro(camera, step, (Vector3){input.look.x, input.look.y, 0}, 0);
 
     float lowest = TerrainHeight(camera->position.x, camera->position.z) + EYE_HEIGHT;
-    if (camera->position.y < lowest) Raise(camera, lowest - camera->position.y);
+    Raise(camera, Clamp(camera->position.y, lowest, CEILING) - camera->position.y);
     player->riseSpeed = 0;
     player->grounded = false;
 }

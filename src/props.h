@@ -28,6 +28,7 @@ bool PropIsTree(PropKind kind);
 void PropsCanopy(int chunkX, int chunkZ, unsigned char *out);
 
 float PropsGround(float x, float z);                     // top of a rock or log here, or -INFINITY
+float PropsTop(float x, float z, PropKind *kind);        // same, and which it is; kind is untouched if neither
 Vector2 PropsPush(float x, float z, float radius);       // moves a circle out of any tree trunk
 
 void PropsLoad(void); // needs an open window

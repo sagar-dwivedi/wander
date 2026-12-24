@@ -9,7 +9,7 @@
 
 #define SOUND_RATE 44100
 
-typedef enum { GROUND_GRASS, GROUND_LEAVES, GROUND_SAND, GROUND_ROCK, GROUND_SNOW, GROUND_WATER, GROUND_KINDS } Ground;
+typedef enum { GROUND_GRASS, GROUND_LEAVES, GROUND_SAND, GROUND_ROCK, GROUND_SNOW, GROUND_WATER, GROUND_WOOD, GROUND_KINDS } Ground;
 
 typedef struct {
     float wind, water, birds, leaves, insects, rain; // each 0 to 1

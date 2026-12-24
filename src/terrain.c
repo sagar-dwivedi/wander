@@ -144,7 +144,7 @@ static const char *fragmentShader =
     "    vec3 normal = normalize(vec3(waves.x, 1.0, waves.y));\n"
     "    vec3 view = normalize(position), bounce = reflect(view, normal);\n"
     "    bounce.y = abs(bounce.y);\n"
-    "    vec3 light = lightOn(vec3(0.0, 1.0, 0.0), sun);\n"
+    "    vec3 light = fullLight(vec3(0.0, 1.0, 0.0), sun);\n"
     "    vec3 clear = exp(land / max(-view.y, 0.25) * vec3(0.45, 0.18, 0.14));\n" // red fades first with depth
     "    vec3 body = mix(vec3(0.012, 0.050, 0.060), vec3(0.34, 0.28, 0.18), clear) * light;\n"
     "    float shine = 0.02 + 0.98 * pow(1.0 - max(dot(-view, normal), 0.0), 5.0);\n"

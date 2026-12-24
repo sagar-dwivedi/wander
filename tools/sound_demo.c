@@ -36,7 +36,7 @@ int main(void) {
     }
     SoundSetAmbience((Ambience){0});
     Play(4);
-    static const char *grounds[GROUND_KINDS] = {"grass", "fallen leaves", "sand", "rock", "snow", "water"};
+    static const char *grounds[GROUND_KINDS] = {"grass", "fallen leaves", "sand", "rock", "snow", "water", "wood"};
     for (int g = 0; g < GROUND_KINDS; g++) {
         printf("%2d s  steps on %s\n", filled / SOUND_RATE, grounds[g]);
         for (int n = 0; n < 5; n++) SoundStep((Ground)g, 0.8f), Play(0.55f);

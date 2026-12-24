@@ -111,9 +111,11 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "            lit += step(q.z - 0.09 / float(" TO_STRING(SHADOW_DEPTH) "), textureLod(shadowMap, q.xy + vec2(x, y) * texel, 0.0).r);\n" \
     "    return mix(lit / 9.0, 1.0, smoothstep(0.8, 1.0, edge)) * open;\n" \
     "}\n" \
+    "vec3 fullLight(vec3 normal, float sun) {\n" \
+    "    return SUNLIGHT * sun * max(dot(normal, SUN), 0.0) + skyLight(normal);\n" \
+    "}\n" \
     "vec3 lightOn(vec3 normal, float sun) {\n" \
-    "    vec3 light = SUNLIGHT * sun * max(dot(normal, SUN), 0.0) + skyLight(normal);\n" \
-    "    return light * (1.0 - 0.35 * daylight[9].z);\n" /* wet things are darker */ \
+    "    return fullLight(normal, sun) * (1.0 - 0.35 * daylight[9].z);\n" /* wet things are darker */ \
     "}\n" \
     /* Distance fades to the colour of the sky behind, so the edge of the world can't be seen. */ \
     /* 0.5% of the land shows through at VIEW_DISTANCE. */ \

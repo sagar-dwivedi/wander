@@ -120,12 +120,18 @@ static bool Wake(Herd *herd, int cellX, int cellZ) {
 
 static float HerdDistance(float x, float z, Vector3 eye) { return hypotf(x - eye.x, z - eye.z); }
 
+static float NearestDeer(const Herd *h, Vector3 eye) {
+    float near = INFINITY;
+    for (int k = 0; k < h->count; k++) near = fminf(near, HerdDistance(h->deer[k].x, h->deer[k].z, eye));
+    return near;
+}
+
 static void WakeAndSleep(Vector3 eye) {
-    // Forgotten only once both the herd and the square it came from are far off: a herd that
+    // Forgotten only once both the deer and the square they came from are far off: a herd that
     // fled stays itself, rather than a new one appearing where it started
     for (int i = 0; i < HERDS; i++) {
         Herd *h = &herds[i];
-        if (h->count && HerdDistance(h->homeX, h->homeZ, eye) > SLEEP_RANGE &&
+        if (h->count && NearestDeer(h, eye) > SLEEP_RANGE &&
             HerdDistance((h->cellX + 0.5f) * HERD_CELL, (h->cellZ + 0.5f) * HERD_CELL, eye) > SLEEP_RANGE) h->count = 0;
     }
 

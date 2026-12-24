@@ -109,28 +109,34 @@ void PropsCanopy(int chunkX, int chunkZ, unsigned char *out) {
 static int CellAt(float v) { return (int)floorf(v / PROP_CELL); }
 
 // Props stay within reach of the cells touching the one we're in
-float PropsGround(float x, float z) {
+float PropsTop(float x, float z, PropKind *kind) {
     float top = -INFINITY;
     for (int cz = CellAt(z) - 1; cz <= CellAt(z) + 1; cz++) {
         for (int cx = CellAt(x) - 1; cx <= CellAt(x) + 1; cx++) {
             Prop p;
             if (!PropInCell(cx, cz, &p)) continue;
-            float dx = x - p.position.x, dz = z - p.position.z;
+            float dx = x - p.position.x, dz = z - p.position.z, here = -INFINITY;
             if (p.kind == PROP_LOG) {
                 float along = dx * cosf(p.turn) + dz * sinf(p.turn), across = dz * cosf(p.turn) - dx * sinf(p.turn);
                 float r = LOG_RADIUS * p.size;
                 if (fabsf(along) < p.size / 2 && fabsf(across) < r)
-                    top = fmaxf(top, p.position.y + along * p.tilt + r * 0.7f + sqrtf(r * r - across * across));
+                    here = p.position.y + along * p.tilt + r * 0.7f + sqrtf(r * r - across * across);
             } else if (p.kind == PROP_ROCK) {
                 float d = hypotf(dx, dz) / (p.size * p.width);
                 if (d >= 1) continue;
                 float h = d < ROCK_SHOULDER ? Lerp(ROCK_HEIGHT, ROCK_SHOULDER_HEIGHT, d / ROCK_SHOULDER)
                                             : Lerp(ROCK_SHOULDER_HEIGHT, 0, (d - ROCK_SHOULDER) / (1 - ROCK_SHOULDER));
-                top = fmaxf(top, p.position.y + h * p.size);
+                here = p.position.y + h * p.size;
             }
+            if (here > top) top = here, *kind = p.kind;
         }
     }
     return top;
+}
+
+float PropsGround(float x, float z) {
+    PropKind kind;
+    return PropsTop(x, z, &kind);
 }
 
 Vector2 PropsPush(float x, float z, float radius) {

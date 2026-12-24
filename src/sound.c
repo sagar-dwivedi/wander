@@ -201,6 +201,7 @@ static const StepSound stepSounds[GROUND_KINDS] = {
     [GROUND_ROCK] = {0.26f, 130, 0.22f, 2400, 0.7f, 60, 2000, 6000, 0.12f, 0.09f, 0.55f},
     [GROUND_SNOW] = {0.18f, 70, 0.20f, 1100, 0.9f, 1100, 700, 3500, 0.11f, 0.28f, 0.05f},
     [GROUND_WATER] = {0.18f, 85, 0.34f, 1800, 1.7f, 90, 1200, 4000, 0.05f, 0.36f, 0.25f},
+    [GROUND_WOOD] = {0.42f, 170, 0.09f, 700, 0.8f, 40, 900, 2600, 0.08f, 0.14f, 0.20f}, // a hollow knock
 };
 
 typedef struct {
@@ -478,7 +479,8 @@ static float Forest(float x, float z, int reach) {
 
 Ground SoundGroundAt(float x, float z) {
     float h = TerrainBed(x, z);
-    if (PropsGround(x, z) > h) return GROUND_ROCK; // standing on a rock or log
+    PropKind on = PROP_ROCK;
+    if (PropsTop(x, z, &on) > h) return on == PROP_LOG ? GROUND_WOOD : GROUND_ROCK;
     if (h < 0) return GROUND_WATER;
     if (h < 2.5f) return GROUND_SAND;
     if (h > SNOW_LINE) return GROUND_SNOW;
