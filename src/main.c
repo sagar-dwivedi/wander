@@ -57,6 +57,7 @@ int main(void) {
         if (IsKeyPressed(KEY_F3)) showStats = !showStats;
         if (IsKeyPressed(KEY_B)) headBob = !headBob;
         if (IsKeyPressed(KEY_M)) SetMasterVolume((muted = !muted) ? 0 : 1);
+        if (IsKeyPressed(KEY_P)) MinimapMark(player.camera.position);
         if (IsKeyPressed(KEY_F)) player.flying = !player.flying;
         PlayerUpdate(&player, ReadInput(), fminf(GetFrameTime(), LONGEST_FRAME));
         float seconds = fminf(GetFrameTime(), LONGEST_FRAME);
@@ -82,8 +83,8 @@ int main(void) {
         int drawn = TerrainDraw(eye);
         RainDraw(eye, weather, seconds);
         EndMode3D();
-        const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, M mute, Esc quit"
-                                         : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, B head bob, M mute, Esc quit";
+        const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, P mark place, M mute, Esc quit"
+                                         : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, P mark place, B head bob, M mute, Esc quit";
         DrawText(help, 11, 11, 20, BLACK); // dark edge, readable by day and by night
         DrawText(help, 10, 10, 20, RAYWHITE);
         MinimapDraw(&player.camera);

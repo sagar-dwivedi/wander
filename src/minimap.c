@@ -20,6 +20,11 @@ static bool behind; // some dots still show old land
 static Texture2D mapTexture;
 _Static_assert(MAP_REACH / PROP_CELL + 2 <= MAP_SIDE / 2, "the rim must stay inside the dots");
 
+#define MARKS 16
+#define MARK_NEAR 25.0f // marking again within this many units removes the mark
+static Vector2 marks[MARKS]; // world x and z, oldest first
+static int markCount;
+
 static Color CellColor(int cellX, int cellZ) {
     float x = (cellX + 0.5f) * PROP_CELL, z = (cellZ + 0.5f) * PROP_CELL;
     float height = TerrainBed(x, z);
@@ -68,6 +73,25 @@ void MinimapLoad(Vector3 eye) {
     SetTextureWrap(mapTexture, TEXTURE_WRAP_REPEAT);
 }
 
+void MinimapMark(Vector3 place) {
+    Vector2 here = {place.x, place.z};
+    int gone = 0;
+    while (gone < markCount && Vector2Distance(marks[gone], here) > MARK_NEAR) gone++;
+    bool removing = gone < markCount;
+    if (!removing && markCount == MARKS) gone = 0; // full: the oldest makes room
+    if (gone < markCount) {
+        markCount--;
+        for (int i = gone; i < markCount; i++) marks[i] = marks[i + 1];
+    }
+    if (!removing) marks[markCount++] = here;
+}
+
+// Where a mark goes on screen, from the middle of the map. Those out of reach sit on the rim.
+static Vector2 MarkOffset(Vector2 mark, Vector3 eye) {
+    Vector2 away = {mark.x - eye.x, mark.y - eye.z};
+    return Vector2ClampValue(Vector2Scale(away, MAP_RADIUS / MAP_REACH), 0, MAP_RADIUS);
+}
+
 static void MapPoint(Vector2 middle, Vector2 at, float angle, float radius) {
     float x = cosf(angle) * radius, y = sinf(angle) * radius, scale = MAP_REACH / (MAP_RADIUS * PROP_CELL * MAP_SIDE);
     rlTexCoord2f(at.x + x * scale, at.y + y * scale);
@@ -95,6 +119,19 @@ void MinimapDraw(const Camera3D *camera) {
     }
     rlEnd();
     rlSetTexture(0);
+
+    for (int i = 0; i < markCount; i++) {
+        Vector2 offset = MarkOffset(marks[i], eye), dot = Vector2Add(middle, offset);
+        DrawCircleV(dot, 6, BLACK);
+        DrawCircleV(dot, 4.5f, (Color){255, 120, 40, 255});
+        float distance = Vector2Distance(marks[i], (Vector2){eye.x, eye.z});
+        if (distance <= MAP_REACH) continue;
+        const char *label = TextFormat("%.0f", distance); // just inside the rim
+        Vector2 text = Vector2Add(middle, Vector2Scale(offset, 0.72f));
+        int left = (int)text.x - MeasureText(label, 10) / 2, top = (int)text.y - 5;
+        DrawText(label, left + 1, top + 1, 10, BLACK);
+        DrawText(label, left, top, 10, RAYWHITE);
+    }
 
     // An arrow the way the player faces. The sun rises at +x, so north is -z: up on the map.
     Vector2 ahead = Vector2Normalize((Vector2){camera->target.x - eye.x, camera->target.z - eye.z}), side = {-ahead.y, ahead.x};

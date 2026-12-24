@@ -45,6 +45,20 @@ int main(void) {
         }
     }
     assert(water > 100 && trees > 100);
+    // Marks: near ones to scale, far ones on the rim in the right direction, east right and north up
+    Vector3 eye = {1000, 5, -300};
+    Vector2 near = MarkOffset((Vector2){1000 + MAP_REACH / 2, -300}, eye), far = MarkOffset((Vector2){1000, -9000}, eye);
+    assert(fabsf(near.x - MAP_RADIUS / 2) < 0.01f && near.y == 0);
+    assert(far.x == 0 && fabsf(far.y + MAP_RADIUS) < 0.01f);
+    MinimapMark(eye);
+    assert(markCount == 1);
+    MinimapMark((Vector3){1010, 90, -300}); // close by: removes it, whatever the height
+    assert(markCount == 0);
+    for (int i = 0; i <= MARKS; i++) MinimapMark((Vector3){i * 100.0f, 0, 0});
+    assert(markCount == MARKS && marks[0].x == 100 && marks[MARKS - 1].x == MARKS * 100); // the oldest went
+    MinimapMark((Vector3){500, 0, 0});
+    assert(markCount == MARKS - 1 && marks[3].x == 400 && marks[4].x == 600);
+
     puts("minimap tests passed");
     return 0;
 }
