@@ -123,6 +123,12 @@ static void UpdateUntilLoaded(Vector3 eye, bool nearestFirst) {
     }
 }
 
+static float loaded = -1;
+static void Progress(float done) {
+    assert(done >= loaded && done <= 1);
+    loaded = done;
+}
+
 static void TestLoading(void) {
     SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_WINDOW_HIDDEN);
@@ -131,7 +137,8 @@ static void TestLoading(void) {
     TerrainSeed(1);
 
     Vector3 eye = {-30, 60, 10};
-    TerrainLoad(eye);
+    TerrainLoad(eye, Progress);
+    assert(loaded == 1);
     assert(CountMissing(eye, false) == 0);
 
     // Fly across the origin, one chunk at a time

@@ -29,6 +29,23 @@ static PlayerInput ReadInput(void) {
 #define DAY_MINUTES 24.0f    // a whole day and night, in real time: an hour a minute
 #define SKIP_HOURS 2.0f      // game hours per second while T is held
 
+#define FADE_SECONDS 1.0f    // from the loading screen into the world
+
+static void DrawLoading(float done, float opacity) {
+    int width = GetScreenWidth(), height = GetScreenHeight(), middle = height / 2;
+    DrawRectangle(0, 0, width, height, Fade((Color){18, 28, 34, 255}, opacity));
+    DrawText("Wander", (width - MeasureText("Wander", 80)) / 2, middle - 80, 80, Fade(RAYWHITE, opacity));
+    DrawRectangle(width / 2 - 150, middle + 30, 300, 4, Fade(RAYWHITE, opacity * 0.2f));
+    DrawRectangle(width / 2 - 150, middle + 30, (int)(300 * done), 4, Fade(RAYWHITE, opacity));
+}
+
+static void ShowLoading(float done) {
+    BeginDrawing();
+    ClearBackground(BLACK);
+    DrawLoading(done, 1);
+    EndDrawing();
+}
+
 int main(void) {
 #ifdef NDEBUG
     SetTraceLogLevel(LOG_WARNING); // the released game only reports problems
@@ -42,7 +59,7 @@ int main(void) {
     const unsigned int seed = 1; // change this number for a different world
     TerrainSeed(seed);
     Player player = PlayerSpawn();
-    TerrainLoad(player.camera.position);
+    TerrainLoad(player.camera.position, ShowLoading);
     MinimapLoad(player.camera.position, seed);
     RainLoad();
     SoundLoad();
@@ -50,6 +67,7 @@ int main(void) {
 
     bool showStats = false, headBob = true;
     float hour = 8; // morning
+    float fade = 1; // how much of the loading screen still shows
     double played = 0; // game hours
     int held = -1;     // a weather kind chosen with V, or -1 to let it change by itself
     Weather weather = WeatherOf(WEATHER_CLEAR);
@@ -100,6 +118,7 @@ int main(void) {
             DrawText(stats, 10, 35, 20, RAYWHITE);
             DrawFPS(10, 60);
         }
+        if (fade > 0) DrawLoading(1, fade), fade -= seconds / FADE_SECONDS;
         EndDrawing();
     }
 

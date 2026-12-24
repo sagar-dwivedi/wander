@@ -13,6 +13,7 @@
 #define SIDE (CHUNK_SIZE + 1) // vertices per side
 #define GRID 32 // slots per side; must be a power of two
 #define BUILD_SECONDS 0.001 // most time spent building land per frame
+#define LOAD_SECONDS 0.025 // of building between updates of the loading screen
 #define INDEX_COUNT (CHUNK_SIZE * CHUNK_SIZE * 6)
 #define GL_SHORT 0x1402 // rlgl has no name for this one
 
@@ -290,8 +291,9 @@ static int CompareOffsets(const void *a, const void *b) {
     return (p->x * p->x + p->z * p->z) - (q->x * q->x + q->z * q->z);
 }
 
-// Builds missing land around the eye, nearest first, until time runs out
-static void BuildNearby(Vector3 eye, double seconds) {
+// Builds missing land around the eye, nearest first, until time runs out.
+// Returns how many of the nearby chunks are ready, counting from the nearest.
+static int BuildNearby(Vector3 eye, double seconds) {
     double start = GetTime();
     int eyeX = (int)floorf(eye.x / CHUNK_SIZE), eyeZ = (int)floorf(eye.z / CHUNK_SIZE);
     for (int i = 0; i < nearbyCount; i++) {
@@ -299,12 +301,14 @@ static void BuildNearby(Vector3 eye, double seconds) {
         Chunk *chunk = &chunks[z & (GRID - 1)][x & (GRID - 1)];
         if (chunk->vao && chunk->x == x && chunk->z == z) continue;
         BuildChunk(chunk, x, z);
-        if (GetTime() - start > seconds) return;
+        if (GetTime() - start > seconds) return i + 1;
     }
+    return nearbyCount;
 }
 
-void TerrainLoad(Vector3 eye) {
+void TerrainLoad(Vector3 eye, void (*progress)(float done)) {
     double start = GetTime();
+    if (progress) progress(0);
     ShadingLoad();
     GrassLoad();
     grassVao = rlLoadVertexArray();
@@ -322,7 +326,11 @@ void TerrainLoad(Vector3 eye) {
             if (x * x + z * z <= VIEW_CHUNKS * VIEW_CHUNKS) nearby[nearbyCount++] = (Offset){x, z};
     qsort(nearby, nearbyCount, sizeof *nearby, CompareOffsets);
 
-    BuildNearby(eye, INFINITY);
+    int ready;
+    do {
+        ready = BuildNearby(eye, progress ? LOAD_SECONDS : INFINITY);
+        if (progress) progress((float)ready / nearbyCount);
+    } while (ready < nearbyCount);
     TraceLog(LOG_INFO, "TERRAIN: %d chunks built in %.0f ms", nearbyCount, (GetTime() - start) * 1000);
 }
 

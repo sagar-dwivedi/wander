@@ -15,7 +15,8 @@ void TerrainSeed(unsigned int seed);
 float TerrainHeight(float x, float z); // drawn surface: ground, or water at 0
 float TerrainBed(float x, float z);    // same, but the lake bed under water
 
-void TerrainLoad(Vector3 eye);   // needs an open window; call after TerrainSeed
+// Needs an open window; call after TerrainSeed. If given, progress is called now and then, from 0 to 1.
+void TerrainLoad(Vector3 eye, void (*progress)(float done));
 void TerrainUpdate(Vector3 eye); // call every frame; builds land as the eye moves
 // Call inside BeginMode3D. Draws the land, everything on it and the sky. Returns chunks drawn.
 int TerrainDraw(Vector3 eye);
