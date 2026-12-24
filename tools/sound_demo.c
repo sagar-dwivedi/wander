@@ -10,7 +10,7 @@
 #include "../src/weather.c"
 #include <stdio.h>
 
-#define SECONDS 86
+#define SECONDS 92
 
 static float samples[SECONDS * SOUND_RATE * 2];
 static int filled;
@@ -29,6 +29,7 @@ int main(void) {
         {"forest", {.birds = 1, .leaves = 1, .wind = 0.15f}},
         {"meadow", {.insects = 1, .birds = 0.4f, .wind = 0.3f}},
     };
+    for (int i = 0; i < SINGERS; i++) SoundPerch(i, 1, 0.2f + 0.3f * i, i - 1.0f); // left, ahead and right
     for (int i = 0; i < 5; i++) {
         printf("%2d s  %s\n", filled / SOUND_RATE, places[i].name);
         SoundSetAmbience(places[i].ambience);

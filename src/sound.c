@@ -18,6 +18,11 @@ static atomic_uint stepCount;
 static _Atomic float snortLoudness, snortSide, hoofLoudness, hoofSide;
 static atomic_uint snortCount;
 
+#define SINGERS 3
+// Where each bird sits as the player hears it now. far: 0 close to 1 faint, or below 0 for no bird.
+static struct { _Atomic float far, side; atomic_uint bird; } perches[SINGERS];
+static atomic_bool singing[SINGERS]; // and back: which are in the middle of a song
+
 void SoundSetAmbience(Ambience a) {
     const float level[LEVELS] = {a.wind, a.water, a.birds, a.leaves, a.insects, a.rain};
     for (int i = 0; i < LEVELS; i++) atomic_store(&wanted[i], level[i]);
@@ -34,6 +39,12 @@ void SoundSnort(float loudness, float side) {
     atomic_store(&snortLoudness, loudness);
     atomic_store(&snortSide, side);
     atomic_fetch_add(&snortCount, 1);
+}
+
+void SoundPerch(int singer, unsigned int bird, float far, float side) {
+    atomic_store(&perches[singer].bird, bird);
+    atomic_store(&perches[singer].far, far);
+    atomic_store(&perches[singer].side, side);
 }
 
 void SoundHooves(float loudness, float side) {
@@ -118,14 +129,13 @@ static void Bubbles(float *left, float *right) {
 
 typedef enum { WHISTLER, TRILLER, WARBLER, DOVE, BIRD_KINDS } BirdKind;
 
-#define SINGERS 3
-
 typedef struct {
     BirdKind kind;
     int notes;                  // still to sing, including this one
     float time, length, gap;    // seconds
     float from, to, warble, warbleRate, phase, home;
-    float left, right, muffle, far, heard; // distance softens and dulls
+    unsigned int bird; // a new one brings its own kind and pitch
+    float far, side, heard; // distance softens and dulls
 } Singer;
 
 static Singer singers[SINGERS];
@@ -156,17 +166,14 @@ static void NewNote(Singer *s) {
 static void NewSong(Singer *s) {
     static const float low[BIRD_KINDS] = {2400, 3600, 2200, 520}, high[BIRD_KINDS] = {3800, 5200, 4200, 680};
     static const int fewest[BIRD_KINDS] = {2, 9, 6, 3}, most[BIRD_KINDS] = {4, 18, 14, 5};
-    BirdKind kind = (BirdKind)(Random01() * BIRD_KINDS);
-    float far = Random01(), pan = Between(0.1f, 0.9f), loud = 0.11f * (1 - far * 0.85f) * (kind == DOVE ? 0.55f : 1);
-    *s = (Singer){
-        .kind = kind,
-        .notes = fewest[kind] + (int)(Random01() * (most[kind] - fewest[kind])),
-        .home = Pitch(low[kind], high[kind]),
-        .left = loud * (1 - pan),
-        .right = loud * pan,
-        .muffle = 9000 - 6800 * far,
-        .far = far,
-    };
+    unsigned int bird = atomic_load(&perches[s - singers].bird);
+    if (s->home == 0 || bird != s->bird) {
+        s->bird = bird;
+        s->kind = (BirdKind)(Random01() * BIRD_KINDS);
+        s->home = Pitch(low[s->kind], high[s->kind]);
+    }
+    s->notes = fewest[s->kind] + (int)(Random01() * (most[s->kind] - fewest[s->kind]));
+    s->far = atomic_load(&perches[s - singers].far), s->side = atomic_load(&perches[s - singers].side);
     NewNote(s);
 }
 
@@ -180,7 +187,7 @@ static float Sing(Singer *s) {
         v = (sinf(s->phase) + 0.12f * sinf(2 * s->phase) + 0.04f * sinf(3 * s->phase)) * shape * shape * (3 - 2 * shape);
     }
     if ((s->time += 1.0f / SOUND_RATE) >= s->length + s->gap && --s->notes > 0) NewNote(s);
-    return LowPass(&s->heard, v, s->muffle);
+    return LowPass(&s->heard, v, 9000 - 6800 * s->far) * 0.055f * (1 - 0.85f * s->far) * (s->kind == DOVE ? 0.55f : 1);
 }
 
 // --- Footsteps --------------------------------------------------------------
@@ -369,6 +376,9 @@ void SoundRender(float *stereo, unsigned int frames) {
     }
     float hoofTo = atomic_load(&hoofLoudness), hoofSideTo = atomic_load(&hoofSide);
 
+    float farTo[SINGERS], perchSideTo[SINGERS];
+    for (int b = 0; b < SINGERS; b++) farTo[b] = atomic_load(&perches[b].far), perchSideTo[b] = atomic_load(&perches[b].side);
+
     for (unsigned int i = 0; i < frames; i++) {
         for (int k = 0; k < LEVELS; k++) {
             mix.level[k] += (to[k] - mix.level[k]) * dt * 1.5f;
@@ -433,14 +443,20 @@ void SoundRender(float *stereo, unsigned int frames) {
 
         if (mix.level[BIRDS] > 0.02f && (mix.nextSong -= dt * mix.level[BIRDS]) < 0) {
             mix.nextSong = Between(0.4f, 2.8f);
-            for (int b = 0; b < SINGERS; b++)
-                if (singers[b].notes <= 0) { NewSong(&singers[b]); break; }
+            int first = (int)(Random01() * SINGERS);
+            for (int k = 0; k < SINGERS; k++) {
+                int b = (first + k) % SINGERS;
+                if (singers[b].notes <= 0 && farTo[b] >= 0) { NewSong(&singers[b]); break; }
+            }
         }
         for (int b = 0; b < SINGERS; b++) {
             if (singers[b].notes <= 0) continue;
-            float v = Sing(&singers[b]);
-            out[0] += v * singers[b].left, out[1] += v * singers[b].right;
-            send += v * (singers[b].left + singers[b].right) * (0.3f + singers[b].far);
+            Singer *s = &singers[b];
+            if (farTo[b] >= 0) s->far += (farTo[b] - s->far) * dt * 8; // the player walks and turns while it sings
+            s->side += (perchSideTo[b] - s->side) * dt * 8;
+            float v = Sing(s);
+            out[0] += v * (1 - 0.8f * s->side), out[1] += v * (1 + 0.8f * s->side);
+            send += v * 2 * (0.3f + s->far);
         }
 
         float step = Footstep();
@@ -462,6 +478,7 @@ void SoundRender(float *stereo, unsigned int frames) {
         stereo[2 * i] = tanhf(out[0]); // loud moments are rounded off, not clipped
         stereo[2 * i + 1] = tanhf(out[1]);
     }
+    for (int b = 0; b < SINGERS; b++) atomic_store(&singing[b], singers[b].notes > 0);
 }
 
 // --- What is around the player ----------------------------------------------
@@ -532,17 +549,57 @@ static bool wasGrounded = true;
 static Ambience around;
 
 // Right-handed axes: facing (x, z), the listener's right is (-z, x)
-static float WaterSide(Vector2 from, Vector3 forward) {
+static float SideOf(Vector2 from, Vector3 forward) {
     float length = hypotf(forward.x, forward.z);
     return length > 0 ? Clamp((from.y * forward.x - from.x * forward.z) / length, -1, 1) : 0;
+}
+
+// --- Birds in the trees -----------------------------------------------------
+
+#define BIRD_RANGE 70.0f // units; songs from farther away are not heard
+#define BIRD_SHY 7.0f    // flies off, once its song is over, if the player comes this near
+
+static struct { Vector3 at; bool taken, sang; unsigned int bird; } trees[SINGERS];
+
+// A random tree near the player, or false if none of a few places tried has one
+static bool FindPerch(Vector3 eye, Vector3 *at) {
+    for (int try = 0; try < 12; try++) {
+        float angle = GetRandomValue(0, 6282) / 1000.0f, distance = GetRandomValue(12, (int)BIRD_RANGE - 10);
+        Prop p;
+        int cellX = (int)floorf((eye.x + cosf(angle) * distance) / PROP_CELL), cellZ = (int)floorf((eye.z + sinf(angle) * distance) / PROP_CELL);
+        if (!PropInCell(cellX, cellZ, &p) || !PropIsTree(p.kind)) continue;
+        *at = (Vector3){p.position.x, p.position.y + p.size * 0.8f, p.position.z};
+        return true;
+    }
+    return false;
+}
+
+// Keeps a bird in up to three trees, and tells the audio thread where they are from here.
+// look: whether to search for trees this time
+static void Perch(Vector3 eye, Vector3 forward, bool look) {
+    for (int i = 0; i < SINGERS; i++) {
+        bool busy = atomic_load(&singing[i]);
+        float distance = Vector3Distance(trees[i].at, eye);
+        if (!busy && trees[i].taken) {
+            bool moves = trees[i].sang && GetRandomValue(0, 3) == 0; // sings a few songs from each tree
+            if (moves || distance > BIRD_RANGE || distance < BIRD_SHY) trees[i].taken = false;
+        }
+        trees[i].sang = busy;
+        if (!busy && !trees[i].taken && look && FindPerch(eye, &trees[i].at)) {
+            trees[i].taken = true, trees[i].bird++;
+            distance = Vector3Distance(trees[i].at, eye);
+        }
+        Vector2 towards = Vector2Normalize((Vector2){trees[i].at.x - eye.x, trees[i].at.z - eye.z});
+        SoundPerch(i, trees[i].bird, trees[i].taken ? fminf(distance / BIRD_RANGE, 1) : -1, SideOf(towards, forward));
+    }
 }
 
 void SoundAnimals(DeerNoise deer, const Camera3D *listener) {
     static unsigned int alarms;
     Vector3 forward = Vector3Subtract(listener->target, listener->position);
-    if (deer.alarms != alarms) SoundSnort(deer.alarmLoud, WaterSide(deer.alarm, forward));
+    if (deer.alarms != alarms) SoundSnort(deer.alarmLoud, SideOf(deer.alarm, forward));
     alarms = deer.alarms;
-    SoundHooves(deer.hoofLoud, WaterSide(deer.hooves, forward));
+    SoundHooves(deer.hoofLoud, SideOf(deer.hooves, forward));
 }
 
 static void Callback(void *buffer, unsigned int frames) { SoundRender(buffer, frames); }
@@ -567,11 +624,14 @@ void SoundUpdate(const Player *player, float seconds, float sunHeight, Weather w
     float speed = seconds > 0 && moved < 20 ? moved / seconds : 0; // a big jump is not movement
     lastPosition = at;
 
-    if ((sinceListen += seconds) >= LISTEN_EVERY) {
+    bool look = (sinceListen += seconds) >= LISTEN_EVERY;
+    Vector3 forward = Vector3Subtract(player->camera.target, at);
+    Perch(at, forward, look);
+    if (look) {
         sinceListen = 0;
         around = SoundAmbience(at, player->flying ? speed : 0, sunHeight);
     }
-    around.waterSide = WaterSide(around.waterFrom, Vector3Subtract(player->camera.target, at));
+    around.waterSide = SideOf(around.waterFrom, forward);
     Ambience heard = around;
     heard.wind = fminf(heard.wind * weather.wind, 1);
     heard.leaves = fminf(heard.leaves * weather.wind, 1);

@@ -29,6 +29,8 @@ void SoundSetAmbience(Ambience ambience);
 void SoundStep(Ground ground, float loudness);
 void SoundSnort(float loudness, float side);  // a deer's stamp and snort; side as in Ambience
 void SoundHooves(float loudness, float side); // running hooves, until set to 0
+// Where a bird sits: far from 0 (close) to 1 (faint), below 0 for none. A new number is a new bird.
+void SoundPerch(int singer, unsigned int bird, float far, float side);
 void SoundRender(float *stereo, unsigned int frames); // runs on the audio thread
 
 #endif

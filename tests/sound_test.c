@@ -11,6 +11,7 @@
 #include "../src/weather.c"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 // Renders for a while and returns the average loudness, checking nothing goes out of range
 static float Loudness(float seconds) {
@@ -79,9 +80,28 @@ int main(void) {
         assert(ear[side > 0] > 1.5 * ear[side < 0]);
     }
     // Facing north (-z), east (+x) is on the right; turn round and it is on the left
-    assert(WaterSide((Vector2){1, 0}, (Vector3){0, 0, -1}) > 0.99f);
-    assert(WaterSide((Vector2){1, 0}, (Vector3){0, 0, 1}) < -0.99f);
-    assert(fabsf(WaterSide((Vector2){1, 0}, (Vector3){1, -0.5f, 0})) < 0.01f); // straight ahead
+    assert(SideOf((Vector2){1, 0}, (Vector3){0, 0, -1}) > 0.99f);
+    assert(SideOf((Vector2){1, 0}, (Vector3){0, 0, 1}) < -0.99f);
+    assert(fabsf(SideOf((Vector2){1, 0}, (Vector3){1, -0.5f, 0})) < 0.01f); // straight ahead
+    SoundSetAmbience((Ambience){0});
+    Loudness(10);
+
+    // Birdsong comes from its tree: louder in the ear on that side, softer from farther off, none without a tree
+    double song[2][2] = {{0}}; // near and far; left and right
+    for (int far = 0; far < 2; far++) {
+        for (int i = 0; i < SINGERS; i++) SoundPerch(i, 1, far * 0.8f, 1);
+        Loudness(5);
+        SoundSetAmbience((Ambience){.birds = 1});
+        for (int block = 0; block < 4000; block++) {
+            static float buffer[2 * 441];
+            SoundRender(buffer, 441);
+            for (int i = 0; i < 2 * 441; i++) song[far][i % 2] += fabsf(buffer[i]);
+        }
+    }
+    assert(song[0][1] > 1.5 * song[0][0] && song[1][1] > 1.2 * song[1][0] && song[0][1] > 1.5 * song[1][1]);
+    for (int i = 0; i < SINGERS; i++) SoundPerch(i, 1, -1, 0);
+    Loudness(12);
+    assert(Loudness(5) < 0.0001f);
     SoundSetAmbience((Ambience){0});
     Loudness(10);
 
@@ -133,6 +153,26 @@ int main(void) {
     for (int g = 0; g < GROUND_KINDS; g++) assert(seen[g] > 0);
     assert(nearWater > 0 && quiet > 0);
     assert(SoundAmbience((Vector3){0, 200, 0}, 160, 0.5f).wind > SoundAmbience((Vector3){0, 20, 0}, 0, 0.5f).wind);
+
+    // Birds sit in real trees in range, on the side they are heard, and stay in them while the player turns
+    float wx = 0, wz = 0;
+    while (Forest(wx, wz, 4) < 0.7f) wx += 16;
+    Vector3 here = {wx, TerrainHeight(wx, wz) + 1.8f, wz};
+    memset(trees, 0, sizeof trees);
+    for (int i = 0; i < 40; i++) Perch(here, (Vector3){0, 0, -1}, true);
+    for (int i = 0; i < SINGERS; i++) {
+        Prop p;
+        assert(trees[i].taken && Vector3Distance(trees[i].at, here) < BIRD_RANGE);
+        assert(PropInCell((int)floorf(trees[i].at.x / PROP_CELL), (int)floorf(trees[i].at.z / PROP_CELL), &p) && PropIsTree(p.kind) && p.position.x == trees[i].at.x);
+        Vector3 tree = trees[i].at;
+        Perch(here, (Vector3){0, 0, -1}, true);
+        float side = atomic_load(&perches[i].side);
+        assert((tree.x > here.x) == (side > 0)); // facing north, east is right
+        Perch(here, (Vector3){0, 0, 1}, true);
+        assert(trees[i].at.x == tree.x && fabsf(atomic_load(&perches[i].side) + side) < 0.001f);
+    }
+    Perch((Vector3){here.x + 500, here.y, here.z}, (Vector3){0, 0, -1}, false); // left behind
+    for (int i = 0; i < SINGERS; i++) assert(!trees[i].taken && atomic_load(&perches[i].far) < 0);
 
     // Each footstep the player takes is heard once
     Player player = {.grounded = true};
