@@ -26,6 +26,18 @@ static PlayerInput ReadInput(void) {
     };
 }
 
+// Each step in water leaves a ring, and jumping in a bigger one
+static void Wade(const Player *player) {
+    static unsigned int steps;
+    static bool grounded = true;
+    bool stepped = player->steps != steps, landed = player->grounded && !grounded;
+    steps = player->steps, grounded = player->grounded;
+    Vector3 at = player->camera.position;
+    if (player->flying || !(landed || (stepped && grounded)) || TerrainBed(at.x, at.z) >= 0) return;
+    if (at.y > 1.75f) return; // standing on a rock or log above the water
+    TerrainRipple(at.x, at.z, landed ? 1 : 0.5f);
+}
+
 #define DAY_MINUTES 24.0f    // a whole day and night, in real time: an hour a minute
 #define SKIP_HOURS 2.0f      // game hours per second while T is held
 
@@ -79,6 +91,7 @@ int main(void) {
         if (IsKeyPressed(KEY_P)) MinimapMark(player.camera.position);
         if (IsKeyPressed(KEY_F)) player.flying = !player.flying;
         PlayerUpdate(&player, ReadInput(), fminf(GetFrameTime(), LONGEST_FRAME));
+        Wade(&player);
         float seconds = fminf(GetFrameTime(), LONGEST_FRAME);
         float passed = seconds * (24 / (DAY_MINUTES * 60) + (IsKeyDown(KEY_T) ? SKIP_HOURS : 0));
         hour = fmodf(hour + passed, 24);

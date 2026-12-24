@@ -20,6 +20,7 @@ void TerrainLoad(Vector3 eye, void (*progress)(float done));
 void TerrainUpdate(Vector3 eye); // call every frame; builds land as the eye moves
 // Call inside BeginMode3D. Draws the land, everything on it and the sky. Returns chunks drawn.
 int TerrainDraw(Vector3 eye);
+void TerrainRipple(float x, float z, float strength); // starts a ring on the water; 1 is a splash
 void TerrainUnload(void);
 
 #endif

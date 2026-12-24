@@ -44,7 +44,12 @@ static int nearbyCount;
 static unsigned int grassVao; // reads land vertices as whole clumps of plants
 static unsigned int sharedIndices; // every chunk has the same triangles
 static WorldShader landShader, landShadowShader;
-static int landOrigin, landShadowOrigin;
+static int landOrigin, landShadowOrigin, landRipples;
+
+#define RIPPLES 12
+#define RIPPLE_SECONDS 4
+static struct { float x, z, strength; double start; } ripples[RIPPLES]; // rings spreading on the water, reused in turn
+static int nextRipple;
 
 // --- Heights ----------------------------------------------------------------
 
@@ -168,13 +173,42 @@ static const char *fragmentShader =
     "    }\n"
     "    return slope * near * 0.5;\n"
     "}\n"
+    "uniform vec4 ripples[" TO_STRING(RIPPLES) "];\n" // x and z from the camera, age, strength
+    "vec2 wadingRings() {\n"
+    "    vec2 slope = vec2(0.0);\n"
+    "    for (int i = 0; i < " TO_STRING(RIPPLES) "; i++) {\n"
+    "        float age = ripples[i].z;\n"
+    "        vec2 from = position.xz - ripples[i].xy;\n"
+    "        float d = length(from), wave = d - age * 1.3;\n"
+    "        if (ripples[i].w <= 0.0 || abs(wave) > 0.9) continue;\n"
+    "        float fade = 1.0 - age / " TO_STRING(RIPPLE_SECONDS) ".0;\n"
+    "        slope += from / max(d, 0.05) * sin(wave * 9.0) * smoothstep(0.9, 0.0, abs(wave)) * fade * ripples[i].w;\n"
+    "    }\n"
+    "    return slope * 0.4;\n"
+    "}\n"
+    "vec3 lakeBed(vec2 at, float depth, float sun) {\n" // sand and stones, lit through the moving surface
+    "    vec4 fine = texture(noise, at / 4.0), mid = texture(noise, at / 32.0);\n"
+    "    vec3 c = vec3(0.20, 0.158, 0.095) * (0.55 + 0.9 * fine.g) * mix(1.15, 0.6, smoothstep(0.45, 0.75, mid.g) * smoothstep(0.1, 0.8, depth));\n" // silt lies in patches
+    "    vec2 cell = floor(at * 2.0), within = at * 2.0 - cell - 0.5;\n"
+    "    float pick = hash(vec3(cell, 5.0)), size = 0.14 + 0.24 * hash(vec3(cell, 9.0));\n"
+    "    vec2 off = (vec2(hash(vec3(cell, 13.0)), hash(vec3(cell, 17.0))) - 0.5) * (1.0 - 2.0 * size);\n"
+    "    float r = length((within - off) * vec2(1.0, 1.25)) / size + (fine.r - 0.5) * 0.5;\n"
+    "    float stone = step(0.72, pick) * smoothstep(1.0, 0.85, r) * smoothstep(45.0, 20.0, length(position));\n"
+    "    c = mix(c, mix(vec3(0.055, 0.052, 0.045), vec3(0.17, 0.155, 0.13), fract(pick * 37.0)) * (1.25 - 0.6 * r), stone);\n"
+    // Waves gather sunlight into a net of bright lines, sharpest a little way down
+    "    float a = texture(noise, at / 4.0 + time * vec2(0.034, 0.021)).r, b = texture(noise, at / 4.0 + 0.37 - time * vec2(0.026, 0.035)).r;\n"
+    "    float net = pow(1.0 - min(abs(a - b) * 3.0, 1.0), 5.0) * smoothstep(0.05, 0.5, depth) * smoothstep(5.0, 1.0, depth);\n"
+    "    return c * (skyLight(vec3(0.0, 1.0, 0.0)) + SUNLIGHT * sun * max(SUN.y, 0.0) * (1.0 + (net * 1.7 - 0.3) * smoothstep(0.05, 0.5, depth) * (1.0 - daylight[9].x)));\n"
+    "}\n"
     "vec3 water(vec2 waves, vec2 rings, vec4 ripple, float sun) {\n"
     "    vec3 normal = normalize(vec3(waves.x + rings.x, 1.0, waves.y + rings.y));\n"
     "    vec3 view = normalize(position), bounce = reflect(view, normal);\n"
     "    bounce.y = abs(bounce.y);\n"
     "    vec3 light = fullLight(vec3(0.0, 1.0, 0.0), sun);\n"
-    "    vec3 clear = exp(land / max(-view.y, 0.25) * vec3(0.58, 0.34, 0.42));\n" // a lake lets green through deepest
-    "    vec3 body = mix(vec3(0.014, 0.030, 0.027), vec3(0.24, 0.19, 0.115), clear) * light;\n"
+    "    vec3 down = refract(view, normal, 0.75);\n" // bends at the surface, so the bottom seems to sway
+    "    vec3 clear = exp(land * 1.5 / -down.y * vec3(0.58, 0.34, 0.42));\n" // a lake lets green through deepest
+    "    vec2 below = position.xz + eye - down.xz / down.y * min(-land, 8.0);\n"
+    "    vec3 body = mix(vec3(0.014, 0.030, 0.027) * light, lakeBed(below, -land, sun), clear);\n"
     "    float shine = 0.02 + 0.98 * pow(1.0 - max(dot(-view, normal), 0.0), 5.0);\n"
     "    vec3 c = mix(body, reflection(bounce), shine) * (1.0 + clamp(dot(rings, vec2(0.8, 0.6)) * 2.0, -0.4, 0.8));\n" // rings catch the light on one side
     "    c += SUNLIGHT * sun * pow(max(dot(bounce, SUN), 0.0), 300.0) * 5.0 * (1.0 - daylight[9].x);\n" // glitter, unless cloud hides the sun
@@ -193,7 +227,7 @@ static const char *fragmentShader =
     "        float gust = texture(noise, world / 256.0 - time * vec2(0.0125, 0.0088)).g;\n" // darker patches cross the lake
     "        vec2 waves = (waveA.ba + waveB.ba - 1.0) * 0.17 * wind + (waveC.ba - 0.5) * 0.16 * max(wind - 0.6, 0.0);\n"
     "        waves = waves * mix(0.45, 1.5, smoothstep(0.3, 0.7, gust));\n"
-    "        color = finish(haze(water(waves, rainRings(world), waveB, sun), position));\n"
+    "        color = finish(haze(water(waves, rainRings(world) + wadingRings(), waveB, sun), position));\n"
     "        return;\n"
     "    }\n"
     "    float h = raggedHeight(land, mid, wide), rocky = rockiness(normal.y, h, mid);\n"
@@ -346,6 +380,7 @@ void TerrainLoad(Vector3 eye, void (*progress)(float done)) {
     landShader = WorldShaderLoad("land", vertexShader, fragmentShader);
     landShadowShader = WorldShaderLoad("land shadow", vertexShader, SHADOW_FRAGMENT);
     landOrigin = GetShaderLocation(landShader.shader, "origin");
+    landRipples = GetShaderLocation(landShader.shader, "ripples");
     landShadowOrigin = GetShaderLocation(landShadowShader.shader, "origin");
     sharedIndices = LoadIndices();
     PropsLoad();
@@ -447,6 +482,23 @@ static void DrawGrass(Matrix mvp, Vector3 eye) {
     GrassEnd();
 }
 
+void TerrainRipple(float x, float z, float strength) {
+    ripples[nextRipple].x = x, ripples[nextRipple].z = z;
+    ripples[nextRipple].strength = strength;
+    ripples[nextRipple].start = GetTime();
+    nextRipple = (nextRipple + 1) % RIPPLES;
+}
+
+static void SendRipples(Vector3 eye) {
+    Vector4 rings[RIPPLES];
+    for (int i = 0; i < RIPPLES; i++) {
+        float age = (float)(GetTime() - ripples[i].start);
+        rings[i] = (Vector4){ripples[i].x - eye.x, ripples[i].z - eye.z, age, age < RIPPLE_SECONDS ? ripples[i].strength : 0};
+    }
+    rlEnableShader(landShader.shader.id);
+    rlSetUniform(landRipples, rings, RL_SHADER_UNIFORM_VEC4, RIPPLES);
+}
+
 static bool WaterInView(Matrix mvp, Vector3 eye) {
     Frustum view = FrustumFromMatrix(mvp);
     for (int i = 0; i < GRID * GRID; i++) {
@@ -472,6 +524,7 @@ int TerrainDraw(Vector3 eye) {
     if (WaterInView(mvp, eye)) {
         DrawVisible(MirrorBegin(mvp, eye.y), eye, PASS_MIRROR);
         MirrorEnd();
+        SendRipples(eye);
     }
     int drawn = DrawVisible(mvp, eye, PASS_PICTURE);
     DrawGrass(mvp, eye);
