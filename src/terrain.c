@@ -22,7 +22,8 @@ typedef struct {
     short height;                   // below 0 is under water
     unsigned char normalX, normalZ; // -1..1 stored as 0..255
     unsigned char canopy;           // tree cover above, 0..255
-    unsigned char unused[3];        // keeps each vertex 8 bytes; odd sizes draw slowly
+    unsigned char flowX, flowZ;     // the river's current, -1..1 stored as 0..255
+    unsigned char unused;           // keeps each vertex 8 bytes; odd sizes draw slowly
 } Vertex;
 
 typedef struct {
@@ -57,7 +58,9 @@ void TerrainSeed(unsigned int seed) { NoiseSeed(seed); }
 
 // Height of the land, including lake beds below 0. The offsets added to each
 // Noise call only make sure that no two of them line up.
-static float LandHeight(float x, float z) {
+// river: also gives how far across the nearest river this is (negative on one bank), and how fast it runs, 0 to 1
+typedef struct { float across, pace; } River;
+static float LandShape(float x, float z, River *river) {
     // Bend the map, so nothing runs in straight or even waves
     float bentX = x + 90 * Noise(x / 400 + 11.3f, z / 400 + 47.1f);
     float bentZ = z + 90 * Noise(x / 400 + 83.7f, z / 400 + 29.9f);
@@ -91,11 +94,23 @@ static float LandHeight(float x, float z) {
     }
 
     // Rivers wind along the line where another noise crosses zero, and end at the mountains
-    float distance = 1100 * fabsf(Noise(bentX / 1100 + 33.3f, bentZ / 1100 + 9.4f)); // roughly, in units
+    float across = 1100 * Noise(bentX / 1100 + 33.3f, bentZ / 1100 + 9.4f), distance = fabsf(across); // roughly, in units
     float valley = 0.9f * SmoothStep(130, 14, distance) * SmoothStep(0.35f, 0, mountains);
     float channel = SmoothStep(26, 5, distance) * SmoothStep(0.2f, 0, mountains);
     height = Lerp(height, fminf(height, 2.5f), valley);
+    *river = (River){across, SmoothStep(26, 3, distance) * SmoothStep(0.2f, 0, mountains) * (1 - lakes)}; // lakes are still
     return Lerp(height, fminf(height, -4), channel);
+}
+
+static float LandHeight(float x, float z) {
+    River river;
+    return LandShape(x, z, &river);
+}
+
+// The current, from how far across the river the points 1 unit to each side are. It runs
+// at right angles to that slope, so always along the river and never against itself.
+static Vector2 Current(float west, float east, float north, float south, float pace) {
+    return Vector2Scale(Vector2Normalize((Vector2){south - north, west - east}), pace);
 }
 
 // Height on the triangle that is drawn at (x, z), so feet and ground agree exactly.
@@ -122,18 +137,21 @@ static const char *vertexShader =
     "layout(location = 0) in float steps;\n"
     "layout(location = 1) in vec2 slope;\n"
     "layout(location = 2) in float canopy;\n"
+    "layout(location = 3) in vec2 flow;\n"
     "uniform mat4 mvp;\n"
     "uniform vec3 origin;\n" // chunk corner relative to the camera
     "out vec3 position;\n"   // relative to the camera
     "out float land;\n"
     "out vec2 normalXZ;\n"
     "out float cover;\n"
+    "out vec2 current;\n"
     "void main() {\n"
     "    float height = steps / " TO_STRING(HEIGHT_STEPS) ".0;\n"
     "    land = height;\n"
     "    position = origin + vec3(gl_VertexID % SIDE, max(height, 0.0), gl_VertexID / SIDE);\n"
     "    normalXZ = slope * 2.0 - 1.0;\n"
     "    cover = canopy;\n"
+    "    current = flow * 2.0 - 1.0;\n"
     "    gl_Position = mvp * vec4(position, 1.0);\n"
     "}\n";
 
@@ -143,6 +161,7 @@ static const char *fragmentShader =
     "in float land;\n"
     "in vec2 normalXZ;\n"
     "in float cover;\n"
+    "in vec2 current;\n"
     "out vec4 color;\n"
     GROUND_GLSL
     SHADE_GLSL
@@ -227,7 +246,15 @@ static const char *fragmentShader =
     "        float gust = texture(noise, world / 256.0 - time * vec2(0.0125, 0.0088)).g;\n" // darker patches cross the lake
     "        vec2 waves = (waveA.ba + waveB.ba - 1.0) * 0.17 * wind + (waveC.ba - 0.5) * 0.16 * max(wind - 0.6, 0.0);\n"
     "        waves = waves * mix(0.45, 1.5, smoothstep(0.3, 0.7, gust));\n"
-    "        color = finish(haze(water(waves, rainRings(world) + wadingRings(), waveB, sun), position));\n"
+    // Ripples carried by the river. Two copies take turns: each drifts for a while, then starts again while unseen
+    "        float beat = time / 2.4, first = fract(beat), second = fract(beat + 0.5), pace = length(current);\n"
+    "        pace = smoothstep(0.03, 0.9, pace);\n" // still water is stored as almost, not exactly, 0
+    "        vec4 carried = mix(texture(noise, world / 8.0 - current * first * 0.7 + floor(beat) * 0.37),\n"
+    "                           texture(noise, world / 8.0 - current * second * 0.7 + floor(beat + 0.5) * 0.37 + 0.5), abs(first * 2.0 - 1.0));\n"
+    "        waves = waves * (1.0 - 0.5 * pace) + (carried.ba - 0.5) * 0.5 * pace;\n"
+    "        vec3 c = water(waves, rainRings(world) + wadingRings(), waveB, sun);\n"
+    "        c = mix(c, vec3(0.6) * fullLight(vec3(0.0, 1.0, 0.0), sun), smoothstep(0.70, 0.82, carried.g) * pace * 0.22);\n" // flecks of foam show the current
+    "        color = finish(haze(c, position));\n"
     "        return;\n"
     "    }\n"
     "    float h = raggedHeight(land, mid, wide), rocky = rockiness(normal.y, h, mid);\n"
@@ -286,7 +313,8 @@ static void SetVertexLayout(unsigned int vbo, int first, int divisor) {
     rlSetVertexAttribute(0, 1, GL_SHORT, false, sizeof(Vertex), start + (int)offsetof(Vertex, height));
     rlSetVertexAttribute(1, 2, RL_UNSIGNED_BYTE, true, sizeof(Vertex), start + (int)offsetof(Vertex, normalX));
     rlSetVertexAttribute(2, 1, RL_UNSIGNED_BYTE, true, sizeof(Vertex), start + (int)offsetof(Vertex, canopy));
-    for (int i = 0; i < 3; i++) {
+    rlSetVertexAttribute(3, 2, RL_UNSIGNED_BYTE, true, sizeof(Vertex), start + (int)offsetof(Vertex, flowX));
+    for (int i = 0; i < 4; i++) {
         rlEnableVertexAttribute(i);
         rlSetVertexAttributeDivisor(i, divisor);
     }
@@ -297,9 +325,10 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
 
     // One extra height on every side, so slopes match across chunk edges
     float h[SIDE + 2][SIDE + 2];
+    River rivers[SIDE + 2][SIDE + 2];
     for (int z = 0; z < SIDE + 2; z++)
         for (int x = 0; x < SIDE + 2; x++)
-            h[z][x] = LandHeight(originX + x - 1, originZ + z - 1);
+            h[z][x] = LandShape(originX + x - 1, originZ + z - 1, &rivers[z][x]);
 
     unsigned char canopy[SIDE * SIDE];
     PropsCanopy(chunkX, chunkZ, canopy);
@@ -311,7 +340,8 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
             float y = h[z + 1][x + 1];
             Vector3 normal = Vector3Normalize((Vector3){
                 h[z + 1][x] - h[z + 1][x + 2], 2, h[z][x + 1] - h[z + 2][x + 1]});
-            vertices[z * SIDE + x] = (Vertex){PackHeight(y), PackNormal(normal.x), PackNormal(normal.z), canopy[z * SIDE + x], {0}};
+            Vector2 flow = Current(rivers[z + 1][x].across, rivers[z + 1][x + 2].across, rivers[z][x + 1].across, rivers[z + 2][x + 1].across, rivers[z + 1][x + 1].pace);
+            vertices[z * SIDE + x] = (Vertex){PackHeight(y), PackNormal(normal.x), PackNormal(normal.z), canopy[z * SIDE + x], PackNormal(flow.x), PackNormal(flow.y), 0};
             low = fminf(low, fmaxf(y, 0));
             high = fmaxf(high, y);
         }

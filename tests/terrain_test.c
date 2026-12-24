@@ -44,6 +44,37 @@ static void TestHeights(void) {
         assert(fabsf(TerrainHeight(x, -x) - TerrainHeight(x + 0.25f, -x)) < 0.6f);
 }
 
+static Vector2 CurrentAt(float x, float z) {
+    River here, west, east, north, south;
+    LandShape(x, z, &here), LandShape(x - 1, z, &west), LandShape(x + 1, z, &east), LandShape(x, z - 1, &north), LandShape(x, z + 1, &south);
+    return Current(west.across, east.across, north.across, south.across, here.pace);
+}
+
+// Something floating down any river stays in the water and is never turned back, until it
+// reaches a lake or the river's end; lakes and dry land have no current
+static void TestRivers(void) {
+    TerrainSeed(1);
+    int rivers = 0;
+    float longest = 0;
+    for (int i = 0; i < 20000; i++) {
+        float x = Random(5000), z = Random(5000), travelled = 0;
+        Vector2 flow = CurrentAt(x, z), last = flow;
+        if (LandHeight(x, z) > 2.6f || LandHeight(x, z) < -14) assert(Vector2Length(flow) < 0.5f);
+        if (Vector2Length(flow) < 0.95f) continue;
+        for (; travelled < 2000; travelled += 2) {
+            flow = CurrentAt(x, z);
+            if (Vector2Length(flow) < 0.8f) break; // the end is near
+            assert(LandHeight(x, z) < 0);
+            assert(Vector2DotProduct(Vector2Normalize(flow), Vector2Normalize(last)) > 0.5f);
+            Vector2 way = Vector2Normalize(flow);
+            x += way.x * 2, z += way.y * 2, last = flow;
+        }
+        rivers++, longest = fmaxf(longest, travelled);
+    }
+    printf("floated down %d stretches of river, up to %.0f units\n", rivers, longest);
+    assert(rivers > 20 && longest > 500);
+}
+
 // Different seeds must give unrelated worlds
 static void TestSeeds(void) {
     enum { SEEDS = 12, SAMPLES = 50 };
@@ -166,6 +197,7 @@ static void TestLoading(void) {
 
 int main(void) {
     TestHeights();
+    TestRivers();
     TestSeeds();
     TestVisibility();
     TestLoading();
