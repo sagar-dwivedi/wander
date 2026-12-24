@@ -141,18 +141,40 @@ static const char *fragmentShader =
     "out vec4 color;\n"
     GROUND_GLSL
     SHADE_GLSL
-    "vec3 water(vec2 waves, float ripple, float sun) {\n"
-    "    vec3 normal = normalize(vec3(waves.x, 1.0, waves.y));\n"
+    "uniform float wind;\n"
+    "float hash(vec3 p) {\n"
+    "    p = fract(p * 0.1031);\n"
+    "    p += dot(p, p.zyx + 31.32);\n"
+    "    return fract((p.x + p.y) * p.z);\n"
+    "}\n"
+    "vec2 rainRings(vec2 world) {\n" // slopes of rings spreading from drops, one at a time in each half-unit square
+    "    float near = 1.0 - smoothstep(12.0, 40.0, length(position));\n" // farther off they are too small to see
+    "    vec2 slope = vec2(0.0);\n"
+    "    if (daylight[8].y * near <= 0.0) return slope;\n"
+    "    for (int layer = 0; layer < 3; layer++) {\n"
+    "        vec2 p = world * 2.0 + float(layer) * vec2(0.37, 0.61), cell = floor(p);\n"
+    "        float clock = time * 1.4 + hash(vec3(cell, layer)) * 8.0, age = fract(clock);\n"
+    "        vec3 drop = vec3(cell, floor(clock) + float(layer) * 57.0);\n"
+    "        if (hash(drop) > daylight[8].y) continue;\n"
+    "        vec2 from = p - cell - 0.35 - 0.3 * vec2(hash(drop + 7.3), hash(drop + 19.1));\n"
+    "        float d = length(from), wave = d - age * 0.33;\n"
+    "        slope += from / max(d, 0.01) * sin(wave * 70.0) * smoothstep(0.09, 0.0, abs(wave)) * (1.0 - age);\n"
+    "    }\n"
+    "    return slope * near * 0.5;\n"
+    "}\n"
+    "vec3 water(vec2 waves, vec2 rings, vec4 ripple, float sun) {\n"
+    "    vec3 normal = normalize(vec3(waves.x + rings.x, 1.0, waves.y + rings.y));\n"
     "    vec3 view = normalize(position), bounce = reflect(view, normal);\n"
     "    bounce.y = abs(bounce.y);\n"
     "    vec3 light = fullLight(vec3(0.0, 1.0, 0.0), sun);\n"
-    "    vec3 clear = exp(land / max(-view.y, 0.25) * vec3(0.45, 0.18, 0.14));\n" // red fades first with depth
-    "    vec3 body = mix(vec3(0.012, 0.050, 0.060), vec3(0.34, 0.28, 0.18), clear) * light;\n"
+    "    vec3 clear = exp(land / max(-view.y, 0.25) * vec3(0.58, 0.34, 0.42));\n" // a lake lets green through deepest
+    "    vec3 body = mix(vec3(0.014, 0.030, 0.027), vec3(0.24, 0.19, 0.115), clear) * light;\n"
     "    float shine = 0.02 + 0.98 * pow(1.0 - max(dot(-view, normal), 0.0), 5.0);\n"
-    "    vec3 c = mix(body, skyColor(bounce), shine);\n"
-    "    c += SUNLIGHT * sun * pow(max(dot(bounce, SUN), 0.0), 300.0) * 5.0;\n" // glitter
-    "    float foam = smoothstep(0.22, 0.0, -land + (ripple - 0.5) * 0.3 + 0.07 * sin(time * 1.2 + ripple * 9.0));\n"
-    "    return mix(c, vec3(0.75) * light, foam * 0.6);\n"
+    "    vec3 c = mix(body, skyColor(bounce), shine) * (1.0 + clamp(dot(rings, vec2(0.8, 0.6)) * 2.0, -0.4, 0.8));\n" // rings catch the light on one side
+    "    c += SUNLIGHT * sun * pow(max(dot(bounce, SUN), 0.0), 300.0) * 5.0 * (1.0 - daylight[9].x);\n" // glitter, unless cloud hides the sun
+    "    float lap = 0.05 + 0.03 * sin(time * 1.2 + ripple.r * 9.0);\n" // wavelets come and go at the edge
+    "    float foam = smoothstep(lap * wind, 0.0, -land) * smoothstep(0.40, 0.62, ripple.g);\n"
+    "    return mix(c, vec3(0.75) * light, foam * min(0.35 * wind, 0.6));\n"
     "}\n"
     "void main() {\n"
     "    vec2 world = position.xz + eye;\n"
@@ -161,8 +183,11 @@ static const char *fragmentShader =
     "    vec3 normal = normalize(vec3(normalXZ.x, sqrt(max(1.0 - dot(normalXZ, normalXZ), 0.0)), normalXZ.y));\n"
     "    float sun = sunShare(position, normal);\n"
     "    if (land < 0.0) {\n"
-    "        vec2 waves = (waveA.ba + waveB.ba - 1.0) * 0.22;\n"
-    "        color = finish(haze(water(waves, waveB.r, sun), position));\n"
+    "        vec4 waveC = texture(noise, world / 4.0 - time * vec2(0.055, 0.050));\n"
+    "        float gust = texture(noise, world / 256.0 - time * vec2(0.0125, 0.0088)).g;\n" // darker patches cross the lake
+    "        vec2 waves = (waveA.ba + waveB.ba - 1.0) * 0.17 * wind + (waveC.ba - 0.5) * 0.16 * max(wind - 0.6, 0.0);\n"
+    "        waves = waves * mix(0.45, 1.5, smoothstep(0.3, 0.7, gust));\n"
+    "        color = finish(haze(water(waves, rainRings(world), waveB, sun), position));\n"
     "        return;\n"
     "    }\n"
     "    float h = raggedHeight(land, mid, wide), rocky = rockiness(normal.y, h, mid);\n"

@@ -67,6 +67,7 @@ Daylight Weathered(Daylight d, Weather weather) {
     d.glow = Vector3Scale(d.glow, (1 - cloud) * (1 - fog));
     d.night.x *= (1 - cloud) * (1 - fog); // no stars through it
     d.weather = (Vector3){cloud, fog, weather.wet};
+    d.night.y = RainFalling(weather);
     return d;
 }
 

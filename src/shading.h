@@ -23,7 +23,7 @@ typedef struct {
     Vector3 zenith, horizon, glow;  // the sky: overhead, at the edge, around the sun
     Vector3 skyAmbient, groundAmbient;
     Vector3 sun;        // towards the sun, also when it has set. The moon is opposite
-    Vector3 night;      // x: how clearly the stars show, 0 to 1
+    Vector3 night;      // x: how clearly the stars show, 0 to 1; y: how hard it rains
     Vector3 weather;    // x: cloud cover, y: fog, z: wet ground
 } Daylight;
 

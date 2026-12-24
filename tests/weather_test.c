@@ -28,6 +28,7 @@ int main(void) {
     // No rain out of a clear sky, and the ground soaks fast and dries slowly
     Weather rain = WeatherOf(WEATHER_RAIN), clear = WeatherOf(WEATHER_CLEAR);
     assert(RainFalling(clear) == 0 && RainFalling(rain) == 1);
+    assert(Weathered(DaylightAt(12), clear).night.y == 0 && Weathered(DaylightAt(12), rain).night.y == 1); // rings on the lakes
     Weather now2 = clear;
     for (int i = 0; i < 100; i++) {
         now2 = WeatherToward(now2, rain, 0.1f);
