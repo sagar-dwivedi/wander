@@ -165,9 +165,9 @@ typedef struct { Vector3 position; float size, turn, tilt, width; } Instance; //
 
 typedef struct {
     unsigned int mesh;
-    // One set for the picture and one for shadows. Refilling a buffer the graphics
-    // chip is still reading makes the whole frame wait, so they can't share.
-    unsigned int vao[2], instances[2];
+    // One set for each pass. Refilling a buffer the graphics chip is still
+    // reading makes the whole frame wait, so they can't share.
+    unsigned int vao[PASSES], instances[PASSES];
     int vertexCount, count, capacity;
     Instance *queue;
 } Batch;
@@ -377,7 +377,7 @@ void PropsLoad(void) {
         int bytes = batch->capacity * (int)sizeof(Instance);
         batch->queue = MemAlloc(bytes);
         batch->mesh = rlLoadVertexBuffer(vertices, batch->vertexCount * (int)sizeof(MeshVertex), false);
-        for (int pass = 0; pass < 2; pass++) {
+        for (int pass = 0; pass < PASSES; pass++) {
             batch->vao[pass] = rlLoadVertexArray();
             rlEnableVertexArray(batch->vao[pass]);
             rlEnableVertexBuffer(batch->mesh);
@@ -406,13 +406,13 @@ void PropsQueue(const Prop *props, int count, Vector3 eye) {
     }
 }
 
-void PropsDraw(Matrix mvp, bool shadow) {
-    WorldShaderUse(shadow ? &propShadowShader : &propShader, mvp);
+void PropsDraw(Matrix mvp, Pass pass) {
+    WorldShaderUse(pass == PASS_SHADOW ? &propShadowShader : &propShader, mvp);
     for (int i = 0; i < PROP_KINDS * 2; i++) {
         Batch *batch = &batches[i / 2][i % 2];
         if (batch->count == 0) continue;
-        rlUpdateVertexBuffer(batch->instances[shadow], batch->queue, batch->count * (int)sizeof(Instance), 0);
-        rlEnableVertexArray(batch->vao[shadow]);
+        rlUpdateVertexBuffer(batch->instances[pass], batch->queue, batch->count * (int)sizeof(Instance), 0);
+        rlEnableVertexArray(batch->vao[pass]);
         rlDrawVertexArrayInstanced(0, batch->vertexCount, batch->count);
         batch->count = 0;
     }
@@ -421,7 +421,7 @@ void PropsDraw(Matrix mvp, bool shadow) {
 void PropsUnload(void) {
     for (int i = 0; i < PROP_KINDS * 2; i++) {
         Batch *batch = &batches[i / 2][i % 2];
-        for (int pass = 0; pass < 2; pass++) {
+        for (int pass = 0; pass < PASSES; pass++) {
             rlUnloadVertexArray(batch->vao[pass]);
             rlUnloadVertexBuffer(batch->instances[pass]);
         }

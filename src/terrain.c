@@ -142,6 +142,12 @@ static const char *fragmentShader =
     GROUND_GLSL
     SHADE_GLSL
     "uniform float wind;\n"
+    "uniform mat4 mvp;\n"
+    "uniform sampler2D mirror;\n" // the world upside down, as seen from here
+    "vec3 reflection(vec3 bounce) {\n" // what lies that way; exact on still water, close enough on ripples
+    "    vec4 at = mvp * vec4(bounce.x, -bounce.y, bounce.z, 0.0);\n"
+    "    return unfinish(textureLod(mirror, at.xy / at.w * 0.5 + 0.5, 0.0).rgb);\n"
+    "}\n"
     "float hash(vec3 p) {\n"
     "    p = fract(p * 0.1031);\n"
     "    p += dot(p, p.zyx + 31.32);\n"
@@ -170,7 +176,7 @@ static const char *fragmentShader =
     "    vec3 clear = exp(land / max(-view.y, 0.25) * vec3(0.58, 0.34, 0.42));\n" // a lake lets green through deepest
     "    vec3 body = mix(vec3(0.014, 0.030, 0.027), vec3(0.24, 0.19, 0.115), clear) * light;\n"
     "    float shine = 0.02 + 0.98 * pow(1.0 - max(dot(-view, normal), 0.0), 5.0);\n"
-    "    vec3 c = mix(body, skyColor(bounce), shine) * (1.0 + clamp(dot(rings, vec2(0.8, 0.6)) * 2.0, -0.4, 0.8));\n" // rings catch the light on one side
+    "    vec3 c = mix(body, reflection(bounce), shine) * (1.0 + clamp(dot(rings, vec2(0.8, 0.6)) * 2.0, -0.4, 0.8));\n" // rings catch the light on one side
     "    c += SUNLIGHT * sun * pow(max(dot(bounce, SUN), 0.0), 300.0) * 5.0 * (1.0 - daylight[9].x);\n" // glitter, unless cloud hides the sun
     "    float lap = 0.05 + 0.03 * sin(time * 1.2 + ripple.r * 9.0);\n" // wavelets come and go at the edge
     "    float foam = smoothstep(lap * wind, 0.0, -land) * smoothstep(0.40, 0.62, ripple.g);\n"
@@ -365,7 +371,8 @@ void TerrainUpdate(Vector3 eye) { BuildNearby(eye, BUILD_SECONDS); }
 // Draws the chunks, trees and rocks that a view can see. Returns the number of chunks.
 // Uses rlgl rather than DrawMesh, which re-sends the shader, material and
 // matrices for every mesh. Here they are set once, then each chunk only needs its origin.
-static int DrawVisible(Matrix mvp, Vector3 eye, bool shadow) {
+static int DrawVisible(Matrix mvp, Vector3 eye, Pass pass) {
+    bool shadow = pass == PASS_SHADOW;
     Frustum view = FrustumFromMatrix(mvp);
     WorldShaderUse(shadow ? &landShadowShader : &landShader, mvp);
     int originLoc = shadow ? landShadowOrigin : landOrigin;
@@ -388,7 +395,7 @@ static int DrawVisible(Matrix mvp, Vector3 eye, bool shadow) {
         rlDrawVertexArrayElements(0, INDEX_COUNT, 0);
         drawn++;
     }
-    PropsDraw(mvp, shadow);
+    PropsDraw(mvp, pass);
     DeerDraw(mvp, shadow);
     return drawn;
 }
@@ -440,6 +447,17 @@ static void DrawGrass(Matrix mvp, Vector3 eye) {
     GrassEnd();
 }
 
+static bool WaterInView(Matrix mvp, Vector3 eye) {
+    Frustum view = FrustumFromMatrix(mvp);
+    for (int i = 0; i < GRID * GRID; i++) {
+        const Chunk *chunk = &chunks[i / GRID][i % GRID];
+        if (!chunk->vao || chunk->low > 0) continue;
+        Vector3 corner = {(float)(chunk->x * CHUNK_SIZE) - eye.x, -eye.y, (float)(chunk->z * CHUNK_SIZE) - eye.z};
+        if (FrustumSeesBox(&view, (BoundingBox){corner, {corner.x + CHUNK_SIZE, corner.y, corner.z + CHUNK_SIZE}})) return true;
+    }
+    return false;
+}
+
 int TerrainDraw(Vector3 eye) {
     // Draw relative to the camera: far from the origin, large coordinates would make the land shake
     Matrix look = rlGetMatrixModelview();
@@ -449,9 +467,13 @@ int TerrainDraw(Vector3 eye) {
     rlDrawRenderBatchActive(); // anything raylib has queued goes first
     ShadingFrame(eye);
     DeerBuild(eye);
-    DrawVisible(ShadowBegin(), eye, true);
+    DrawVisible(ShadowBegin(), eye, PASS_SHADOW);
     ShadowEnd();
-    int drawn = DrawVisible(mvp, eye, false);
+    if (WaterInView(mvp, eye)) {
+        DrawVisible(MirrorBegin(mvp, eye.y), eye, PASS_MIRROR);
+        MirrorEnd();
+    }
+    int drawn = DrawVisible(mvp, eye, PASS_PICTURE);
     DrawGrass(mvp, eye);
     SkyDraw(mvp); // last, so it only fills what nothing else covered
     rlDisableVertexArray();

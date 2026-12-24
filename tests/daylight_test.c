@@ -26,6 +26,9 @@ int main(void) {
         if (Vector3Distance(d.light, last.light) > 0.1f) assert(Brightness(d) < 0.05f && Brightness(last) < 0.05f);
         last = d;
     }
+    // A point over the water and its reflection are as far above it as below, whatever the eye's height
+    Vector3 tree = Vector3Transform((Vector3){3, 9 - 2.5f, -7}, MirrorMatrix(2.5f)); // 9 above the water, seen from 2.5
+    assert(Vector3Distance(tree, (Vector3){3, -9 - 2.5f, -7}) < 0.0001f);
     puts("daylight tests passed");
     return 0;
 }

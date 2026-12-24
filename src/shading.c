@@ -3,6 +3,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include <math.h>
+#include <stddef.h>
 
 #define NOISE_SIZE 256
 #define SHADOW_SIZE 2048 // pixels per side
@@ -77,6 +78,10 @@ void ShadingSetHour(float hour) { current = Weathered(DaylightAt(hour), sky); }
 
 static Texture2D noiseTexture;
 static unsigned int shadowBuffer, shadowTexture, skyVao;
+static unsigned int mirrorBuffer, mirrorTexture;
+static int mirrorWidth, mirrorHeight;
+static bool mirroring;
+static Matrix mirrorSky;
 static WorldShader skyShader;
 static Matrix sunMvp;
 static Vector2 wrappedEye;
@@ -137,6 +142,7 @@ WorldShader WorldShaderLoad(const char *name, const char *vertex, const char *fr
         .wind = GetShaderLocation(shader, "wind"),
         .noise = GetShaderLocation(shader, "noise"),
         .shadowMap = GetShaderLocation(shader, "shadowMap"),
+        .mirror = GetShaderLocation(shader, "mirror"),
         .daylight = GetShaderLocation(shader, "daylight"),
         .cloudAt = GetShaderLocation(shader, "cloudAt"),
     };
@@ -192,11 +198,19 @@ void ShadingLoad(void) {
     rlDisableFramebuffer();
 }
 
+static void UnloadMirror(void) {
+    if (!mirrorBuffer) return;
+    rlUnloadFramebuffer(mirrorBuffer); // also frees its depth
+    rlUnloadTexture(mirrorTexture);
+    mirrorBuffer = mirrorTexture = 0;
+}
+
 void ShadingUnload(void) {
     UnloadTexture(noiseTexture);
     UnloadShader(skyShader.shader);
     rlUnloadVertexArray(skyVao);
     rlUnloadFramebuffer(shadowBuffer); // also frees its depth texture
+    UnloadMirror();
 }
 
 Vector3 CloudsAt(Vector3 eye, const double drift[2]) {
@@ -239,6 +253,7 @@ void WorldShaderUse(const WorldShader *s, Matrix mvp) { // names a shader doesn'
     rlSetUniform(s->cloudAt, &cloudsAt, RL_SHADER_UNIFORM_VEC3, 1);
     BindTexture(1, noiseTexture.id, s->noise);
     BindTexture(2, shadowTexture, s->shadowMap);
+    BindTexture(3, mirroring || !mirrorTexture ? noiseTexture.id : mirrorTexture, s->mirror); // never the one being drawn
     rlActiveTextureSlot(0); // where raylib expects it
 }
 
@@ -258,4 +273,43 @@ void SkyDraw(Matrix mvp) {
     WorldShaderUse(&skyShader, mvp);
     rlEnableVertexArray(skyVao);
     rlDrawVertexArray(0, 3);
+}
+
+Matrix MirrorMatrix(float eyeHeight) {
+    Matrix m = MatrixIdentity();
+    m.m5 = -1;
+    m.m13 = -2 * eyeHeight;
+    return m;
+}
+
+Matrix MirrorBegin(Matrix mvp, float eyeHeight) {
+    int width = (GetRenderWidth() + 1) / 2, height = (GetRenderHeight() + 1) / 2; // ripples hide the lost detail
+    if (width != mirrorWidth || height != mirrorHeight || !mirrorBuffer) {
+        UnloadMirror();
+        mirrorWidth = width, mirrorHeight = height;
+        mirrorBuffer = rlLoadFramebuffer();
+        mirrorTexture = rlLoadTexture(NULL, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+        rlTextureParameters(mirrorTexture, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
+        rlTextureParameters(mirrorTexture, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
+        rlTextureParameters(mirrorTexture, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_CLAMP);
+        rlTextureParameters(mirrorTexture, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_CLAMP);
+        rlFramebufferAttach(mirrorBuffer, mirrorTexture, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+        rlFramebufferAttach(mirrorBuffer, rlLoadTextureDepth(width, height, true), RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_RENDERBUFFER, 0);
+        if (!rlFramebufferComplete(mirrorBuffer)) TraceLog(LOG_FATAL, "SHADING: could not create the reflections");
+    }
+    mirroring = true;
+    rlEnableFramebuffer(mirrorBuffer);
+    rlViewport(0, 0, width, height);
+    rlClearScreenBuffers();
+    rlSetCullFace(RL_CULL_FACE_FRONT); // a mirror turns triangles inside out
+    mirrorSky = MatrixMultiply(MirrorMatrix(0), mvp); // the sky is too far for the eye's height to matter
+    return MatrixMultiply(MirrorMatrix(eyeHeight), mvp);
+}
+
+void MirrorEnd(void) {
+    rlSetCullFace(RL_CULL_FACE_BACK);
+    SkyDraw(mirrorSky);
+    mirroring = false;
+    rlDisableFramebuffer();
+    rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
 }

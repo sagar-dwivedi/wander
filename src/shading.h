@@ -34,9 +34,12 @@ Daylight Weathered(Daylight clear, Weather weather); // the same hour under that
 void ShadingSetHour(float hour);     // used from the next ShadingFrame on
 void ShadingSetWeather(Weather weather); // from the next ShadingSetHour on
 
+// Each frame draws the world up to three times
+typedef enum { PASS_PICTURE, PASS_SHADOW, PASS_MIRROR, PASSES } Pass;
+
 typedef struct {
     Shader shader;
-    int mvp, sunMvp, eye, time, wind, noise, shadowMap, daylight, cloudAt;
+    int mvp, sunMvp, eye, time, wind, noise, shadowMap, mirror, daylight, cloudAt;
 } WorldShader;
 
 void ShadingLoad(void); // needs an open window
@@ -47,6 +50,9 @@ void ShadingFrame(Vector3 eye);                         // call once, before dra
 void WorldShaderUse(const WorldShader *s, Matrix mvp);
 Matrix ShadowBegin(void);                               // what's drawn until ShadowEnd casts shadows
 void ShadowEnd(void);
+Matrix MirrorMatrix(float eyeHeight);                   // flips what's relative to the eye over the water, at height 0
+Matrix MirrorBegin(Matrix mvp, float eyeHeight);        // what's drawn until MirrorEnd is reflected in water
+void MirrorEnd(void);                                   // adds the sky first
 void SkyDraw(Matrix mvp);                               // fills whatever is still empty
 
 // Fragment shader for casting shadows: only depth matters
@@ -78,6 +84,11 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "#define SUNLIGHT daylight[1]\n" \
     "uniform vec3 cloudAt;\n" \
     "\n" \
+    "vec3 unfinish(vec3 c) {\n" /* back to linear light, for the picture that water reflects */ \
+    "    c = pow(c, vec3(2.2)) * 0.98;\n" \
+    "    vec3 a = 2.51 - 2.43 * c, b = 0.03 - 0.59 * c;\n" \
+    "    return (sqrt(b * b + 0.56 * a * c) - b) / (2.0 * a) / 0.7;\n" \
+    "}\n" \
     "float cloudNoise(vec2 p) {\n" /* shared by the clouds in the sky and their shadows */ \
     "    return texture(noise, p).r * 0.6 + texture(noise, p * 3.0 + 0.3).r * 0.27 + texture(noise, p * 9.0).g * 0.13;\n" \
     "}\n" \
