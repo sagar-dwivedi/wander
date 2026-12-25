@@ -140,6 +140,22 @@ static void Balanced(void) {
     assert(steep > 50); // or this showed nothing
 }
 
+// Legs pass smoothly from walking to running, whatever point of the stride they're at
+static void Gaits(void) {
+    static DeerVertex walk[DEER_VERTICES], run[DEER_VERTICES];
+    for (int i = 0; i < 100; i++) {
+        Deer d = {.phase = i / 100.0f, .gait = 1, .run = 0.499f, .size = 1};
+        int n = Shape(&d, (Vector3){0}, walk);
+        d.run = 0.501f;
+        Shape(&d, (Vector3){0}, run);
+        for (int part = n - 12 * 36; part < n; part += 36) { // three beams a leg: their middles, as a beam's corners may spin round it
+            float x = 0, y = 0;
+            for (int k = part; k < part + 36; k++) x += (walk[k].x - run[k].x) / 36, y += (walk[k].y - run[k].y) / 36;
+            assert(hypotf(x, y) < 0.05f);
+        }
+    }
+}
+
 // Smell reaches deer downwind, even those facing away; hills hide the player from sight
 static void Stalking(void) {
     Fresh();
@@ -190,8 +206,12 @@ static void Chases(void) {
             DeerUpdate(Standing(x, z), 0);
             int fled = 0;
             for (int frame = 0; frame < 300; frame++) {
+                Herd before = *h;
                 DeerUpdate(Standing(x, z), 1 / 60.0f);
-                for (int k = 0; k < h->count; k++) assert(Open(h->deer[k].x, h->deer[k].z)), fled |= h->deer[k].mood == FLEEING;
+                for (int k = 0; k < h->count; k++) {
+                    assert(Open(h->deer[k].x, h->deer[k].z)), fled |= h->deer[k].mood == FLEEING;
+                    assert(fabsf(h->deer[k].heading - before.deer[k].heading) < 18.1f / 60); // even a swerve is a turn, not a snap
+                }
             }
             for (int k = 0; fled && k < h->count; k++, chased++) away += hypotf(h->deer[k].x - x, h->deer[k].z - z) > 45;
             for (int frame = 0; frame < 1200; frame++) DeerUpdate((Vector3){x, 500, z}, 1 / 60.0f);
@@ -279,6 +299,7 @@ int main(void) {
     Reactions();
     Overhead();
     Balanced();
+    Gaits();
     Heads();
     Stalking();
     Chases();

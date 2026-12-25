@@ -287,9 +287,11 @@ static void Live(Deer *d, Herd *herd, float seconds) {
         bool moved = Move(d, speed, seconds);
         for (int i = 2; i < 12 && !moved; i++) { // something in the way: swerve at once
             int wider = i / 2; // 1, 1, 2, 2 and so on: each angle to both sides
-            float swerve = wider * (i % 2 ? 0.5f : -0.5f);
+            float swerve = wider * (i % 2 ? 0.5f : -0.5f), facing = d->heading;
             d->heading += swerve;
-            if (!(moved = Move(d, speed, seconds))) d->heading -= swerve;
+            moved = Move(d, speed, seconds);
+            d->heading = facing;
+            if (moved) TurnTo(d, facing + swerve, 12, seconds); // steps aside now, and the body soon follows
         }
     } else if (d->mood == WATCH) {
         if (fabsf(side) > NECK) TurnTo(d, d->heading + side, 0.8f, seconds); // the neck can't reach, so the body helps
@@ -465,7 +467,7 @@ static int Shape(const Deer *d, Vector3 eye, DeerVertex *out) {
         {-0.42f, 0.13f, 0.50f, 0.10f, true}, {0.38f, 0.12f, 0.25f, 0.60f, false}};
     for (int i = 0; i < 4; i++) {
         float ahead, lift;
-        float offset = d->run > 0.5f ? legs[i].bound : legs[i].offset;
+        float offset = Lerp(legs[i].offset, legs[i].bound, d->run); // eased, so no leg jumps to its new place
         Step(fmodf(d->phase + offset, 1), d->run, &ahead, &lift);
         ahead *= d->gait, lift *= d->gait;
         float along = legs[i].x + ahead;
