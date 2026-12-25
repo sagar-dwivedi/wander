@@ -1,7 +1,7 @@
 #include "player.h"
+#include "land.h"
 #include "props.h"
 #include "raymath.h"
-#include "terrain.h"
 #include <math.h>
 
 #define EYE_HEIGHT 1.8f
@@ -32,12 +32,12 @@
 
 // Where feet come to rest: the ground, a rock, or partway into deep water
 static float Footing(float x, float z) {
-    return fmaxf(fmaxf(TerrainBed(x, z), PropsGround(x, z)), -FLOAT_DEPTH);
+    return fmaxf(fmaxf(LandBed(x, z), PropsGround(x, z)), -FLOAT_DEPTH);
 }
 
 Player PlayerSpawn(void) {
     float x = 0;
-    while (TerrainBed(x, 0) < 3) x += 10;
+    while (LandBed(x, 0) < 3) x += 10;
     float eye = Footing(x, 0) + EYE_HEIGHT;
     return (Player){
         .camera = {
@@ -64,7 +64,7 @@ static void Fly(Player *player, PlayerInput input, float seconds) {
     Vector3 step = Vector3Scale(Vector3Normalize(input.move), speed * seconds); // diagonals are no faster
     UpdateCameraPro(camera, step, (Vector3){input.look.x, input.look.y, 0}, 0);
 
-    float lowest = TerrainHeight(camera->position.x, camera->position.z) + EYE_HEIGHT;
+    float lowest = LandHeight(camera->position.x, camera->position.z) + EYE_HEIGHT;
     Raise(camera, Clamp(camera->position.y, lowest, CEILING) - camera->position.y);
     player->riseSpeed = 0;
     player->grounded = false;
@@ -77,9 +77,9 @@ static Vector2 Forward(const Camera3D *camera) {
 
 // Which way the land rises, and how steeply (rise over run). Flat on rocks, logs and water.
 static Vector2 Slope(float x, float z) {
-    float bed = TerrainBed(x, z);
+    float bed = LandBed(x, z);
     if (bed < 0 || PropsGround(x, z) > bed) return (Vector2){0};
-    return (Vector2){TerrainBed(x + 0.5f, z) - TerrainBed(x - 0.5f, z), TerrainBed(x, z + 0.5f) - TerrainBed(x, z - 0.5f)};
+    return (Vector2){LandBed(x + 0.5f, z) - LandBed(x - 0.5f, z), LandBed(x, z + 0.5f) - LandBed(x, z - 0.5f)};
 }
 
 static void Shift(Camera3D *camera, float x, float z) {

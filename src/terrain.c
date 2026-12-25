@@ -1,6 +1,6 @@
 #include "terrain.h"
-#include "deer.h"
 #include "grass.h"
+#include "land.h"
 #include "noise.h"
 #include "props.h"
 #include "raymath.h"
@@ -51,83 +51,6 @@ static int landOrigin, landShadowOrigin, landRipples;
 #define RIPPLE_SECONDS 4
 static struct { float x, z, strength; double start; } ripples[RIPPLES]; // rings spreading on the water, reused in turn
 static int nextRipple;
-
-// --- Heights ----------------------------------------------------------------
-
-void TerrainSeed(unsigned int seed) { NoiseSeed(seed); }
-
-// Height of the land, including lake beds below 0. The offsets added to each
-// Noise call only make sure that no two of them line up.
-// river: also gives how far across the nearest river this is (negative on one bank), and how fast it runs, 0 to 1
-typedef struct { float across, pace; } River;
-static float LandShape(float x, float z, River *river) {
-    // Bend the map, so nothing runs in straight or even waves
-    float bentX = x + 90 * Noise(x / 400 + 11.3f, z / 400 + 47.1f);
-    float bentZ = z + 90 * Noise(x / 400 + 83.7f, z / 400 + 29.9f);
-
-    // Large regions: lakes where this is low, mountains where it's high, plains between
-    float region = Noise(bentX / 1700 + 5.2f, bentZ / 1700 + 71.8f) + 0.35f * Noise(bentX / 700 + 61.4f, bentZ / 700 + 3.6f);
-    float mountains = SmoothStep(0.06f, 0.42f, region), lakes = SmoothStep(-0.16f, -0.36f, region);
-
-    float rough = 0.25f + 0.75f * SmoothStep(-0.3f, 0.3f, Noise(x / 900 + 19.1f, z / 900 + 88.2f)); // flat to rolling
-    float hills = 0, amplitude = 26, frequency = 1 / 260.0f;
-    for (int octave = 0; octave < 5; octave++) { // big hills first, then finer detail
-        hills += amplitude * Noise(x * frequency + octave * 37.7f, z * frequency + octave * 91.3f);
-        amplitude *= 0.42f;
-        frequency *= 2.03f;
-    }
-    float height = 11 + hills * rough * (1 - 0.6f * lakes) - 32 * lakes;
-
-    if (mountains > 0) {
-        float ridges = 0, weight = 1;
-        amplitude = 1;
-        frequency = 1 / 620.0f;
-        for (int octave = 0; octave < 5; octave++) { // crests where the noise crosses zero
-            float n = 1 - 1.7f * fabsf(Noise(bentX * frequency + octave * 17.3f, bentZ * frequency + octave * 53.9f));
-            n *= n;
-            ridges += amplitude * n * weight;
-            weight = Clamp(n * 1.6f, 0, 1); // crests are rugged, valleys stay smooth
-            amplitude *= 0.45f;
-            frequency *= 2.07f;
-        }
-        height += mountains * (25 + 115 * ridges);
-    }
-
-    // Rivers wind along the line where another noise crosses zero, and end at the mountains
-    float across = 1100 * Noise(bentX / 1100 + 33.3f, bentZ / 1100 + 9.4f), distance = fabsf(across); // roughly, in units
-    float valley = 0.9f * SmoothStep(130, 14, distance) * SmoothStep(0.35f, 0, mountains);
-    float channel = SmoothStep(26, 5, distance) * SmoothStep(0.2f, 0, mountains);
-    height = Lerp(height, fminf(height, 2.5f), valley);
-    *river = (River){across, SmoothStep(26, 3, distance) * SmoothStep(0.2f, 0, mountains) * (1 - lakes)}; // lakes are still
-    return Lerp(height, fminf(height, -4), channel);
-}
-
-static float LandHeight(float x, float z) {
-    River river;
-    return LandShape(x, z, &river);
-}
-
-// The current, from how far across the river the points 1 unit to each side are. It runs
-// at right angles to that slope, so always along the river and never against itself.
-static Vector2 Current(float west, float east, float north, float south, float pace) {
-    return Vector2Scale(Vector2Normalize((Vector2){south - north, west - east}), pace);
-}
-
-// Height on the triangle that is drawn at (x, z), so feet and ground agree exactly.
-// Points lower than the floor are raised to it first, as the vertex shader does for water.
-static float TriangleHeight(float x, float z, float floor) {
-    float fx = floorf(x), fz = floorf(z), u = x - fx, v = z - fz;
-    float b = fmaxf(LandHeight(fx + 1, fz), floor), c = fmaxf(LandHeight(fx, fz + 1), floor);
-    if (u + v <= 1) {
-        float a = fmaxf(LandHeight(fx, fz), floor);
-        return a + (b - a) * u + (c - a) * v;
-    }
-    float d = fmaxf(LandHeight(fx + 1, fz + 1), floor);
-    return d + (c - d) * (1 - u) + (b - d) * (1 - v);
-}
-
-float TerrainHeight(float x, float z) { return TriangleHeight(x, z, 0); }
-float TerrainBed(float x, float z) { return TriangleHeight(x, z, -INFINITY); }
 
 // --- Shaders ----------------------------------------------------------------
 
@@ -340,7 +263,7 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
             float y = h[z + 1][x + 1];
             Vector3 normal = Vector3Normalize((Vector3){
                 h[z + 1][x] - h[z + 1][x + 2], 2, h[z][x + 1] - h[z + 2][x + 1]});
-            Vector2 flow = Current(rivers[z + 1][x].across, rivers[z + 1][x + 2].across, rivers[z][x + 1].across, rivers[z + 2][x + 1].across, rivers[z + 1][x + 1].pace);
+            Vector2 flow = LandCurrent(rivers[z + 1][x].across, rivers[z + 1][x + 2].across, rivers[z][x + 1].across, rivers[z + 2][x + 1].across, rivers[z + 1][x + 1].pace);
             vertices[z * SIDE + x] = (Vertex){PackHeight(y), PackNormal(normal.x), PackNormal(normal.z), canopy[z * SIDE + x], PackNormal(flow.x), PackNormal(flow.y), 0};
             low = fminf(low, fmaxf(y, 0));
             high = fmaxf(high, y);
@@ -403,9 +326,6 @@ static int BuildNearby(Vector3 eye, double seconds) {
 
 void TerrainLoad(Vector3 eye, void (*progress)(float done)) {
     double start = GetTime();
-    if (progress) progress(0);
-    ShadingLoad();
-    GrassLoad();
     grassVao = rlLoadVertexArray();
     landShader = WorldShaderLoad("land", vertexShader, fragmentShader);
     landShadowShader = WorldShaderLoad("land shadow", vertexShader, SHADOW_FRAGMENT);
@@ -413,8 +333,6 @@ void TerrainLoad(Vector3 eye, void (*progress)(float done)) {
     landRipples = GetShaderLocation(landShader.shader, "ripples");
     landShadowOrigin = GetShaderLocation(landShadowShader.shader, "origin");
     sharedIndices = LoadIndices();
-    PropsLoad();
-    DeerLoad();
 
     nearbyCount = 0;
     for (int z = -VIEW_CHUNKS; z <= VIEW_CHUNKS; z++)
@@ -433,11 +351,20 @@ void TerrainLoad(Vector3 eye, void (*progress)(float done)) {
 // ponytail: builds on the main thread, at about 0.5 ms a chunk. Move to threads if chunks get much slower.
 void TerrainUpdate(Vector3 eye) { BuildNearby(eye, BUILD_SECONDS); }
 
-// Draws the chunks, trees and rocks that a view can see. Returns the number of chunks.
+static void SendRipples(Vector3 eye) {
+    Vector4 rings[RIPPLES];
+    for (int i = 0; i < RIPPLES; i++) {
+        float age = (float)(GetTime() - ripples[i].start);
+        rings[i] = (Vector4){ripples[i].x - eye.x, ripples[i].z - eye.z, age, age < RIPPLE_SECONDS ? ripples[i].strength : 0};
+    }
+    rlEnableShader(landShader.shader.id);
+    rlSetUniform(landRipples, rings, RL_SHADER_UNIFORM_VEC4, RIPPLES);
+}
+
 // Uses rlgl rather than DrawMesh, which re-sends the shader, material and
 // matrices for every mesh. Here they are set once, then each chunk only needs its origin.
-static int DrawVisible(Matrix mvp, Vector3 eye, Pass pass) {
-    bool shadow = pass == PASS_SHADOW;
+int TerrainDraw(Matrix mvp, Vector3 eye, bool shadow) {
+    if (!shadow) SendRipples(eye);
     Frustum view = FrustumFromMatrix(mvp);
     WorldShaderUse(shadow ? &landShadowShader : &landShader, mvp);
     int originLoc = shadow ? landShadowOrigin : landOrigin;
@@ -460,15 +387,13 @@ static int DrawVisible(Matrix mvp, Vector3 eye, Pass pass) {
         rlDrawVertexArrayElements(0, INDEX_COUNT, 0);
         drawn++;
     }
-    PropsDraw(mvp, pass);
-    DeerDraw(mvp, shadow);
     return drawn;
 }
 
 // Distance from 0 to the nearest part of [start, start + length]
 static float Gap(float start, float length) { return fmaxf(fmaxf(start, -start - length), 0); }
 
-static void DrawGrass(Matrix mvp, Vector3 eye) {
+void TerrainDrawGrass(Matrix mvp, Vector3 eye) {
     Frustum view = FrustumFromMatrix(mvp);
     GrassBegin(mvp);
     rlEnableVertexArray(grassVao);
@@ -519,17 +444,7 @@ void TerrainRipple(float x, float z, float strength) {
     nextRipple = (nextRipple + 1) % RIPPLES;
 }
 
-static void SendRipples(Vector3 eye) {
-    Vector4 rings[RIPPLES];
-    for (int i = 0; i < RIPPLES; i++) {
-        float age = (float)(GetTime() - ripples[i].start);
-        rings[i] = (Vector4){ripples[i].x - eye.x, ripples[i].z - eye.z, age, age < RIPPLE_SECONDS ? ripples[i].strength : 0};
-    }
-    rlEnableShader(landShader.shader.id);
-    rlSetUniform(landRipples, rings, RL_SHADER_UNIFORM_VEC4, RIPPLES);
-}
-
-static bool WaterInView(Matrix mvp, Vector3 eye) {
+bool TerrainWaterInView(Matrix mvp, Vector3 eye) {
     Frustum view = FrustumFromMatrix(mvp);
     for (int i = 0; i < GRID * GRID; i++) {
         const Chunk *chunk = &chunks[i / GRID][i % GRID];
@@ -540,30 +455,6 @@ static bool WaterInView(Matrix mvp, Vector3 eye) {
     return false;
 }
 
-int TerrainDraw(Vector3 eye) {
-    // Draw relative to the camera: far from the origin, large coordinates would make the land shake
-    Matrix look = rlGetMatrixModelview();
-    look.m12 = look.m13 = look.m14 = 0;
-    Matrix mvp = MatrixMultiply(look, rlGetMatrixProjection());
-
-    rlDrawRenderBatchActive(); // anything raylib has queued goes first
-    ShadingFrame(eye);
-    DeerBuild(eye);
-    DrawVisible(ShadowBegin(), eye, PASS_SHADOW);
-    ShadowEnd();
-    if (WaterInView(mvp, eye)) {
-        DrawVisible(MirrorBegin(mvp, eye.y), eye, PASS_MIRROR);
-        MirrorEnd();
-        SendRipples(eye);
-    }
-    int drawn = DrawVisible(mvp, eye, PASS_PICTURE);
-    DrawGrass(mvp, eye);
-    SkyDraw(mvp); // last, so it only fills what nothing else covered
-    rlDisableVertexArray();
-    rlDisableShader();
-    return drawn;
-}
-
 void TerrainUnload(void) {
     for (int i = 0; i < GRID * GRID; i++) {
         Chunk *chunk = &chunks[i / GRID][i % GRID];
@@ -572,12 +463,8 @@ void TerrainUnload(void) {
         rlUnloadVertexBuffer(chunk->vbo);
         *chunk = (Chunk){0};
     }
-    PropsUnload();
-    DeerUnload();
     rlUnloadVertexBuffer(sharedIndices);
     UnloadShader(landShader.shader);
     UnloadShader(landShadowShader.shader);
-    GrassUnload();
     rlUnloadVertexArray(grassVao);
-    ShadingUnload();
 }

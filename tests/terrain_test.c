@@ -3,9 +3,11 @@
 #include "../src/deer.c"
 #include "../src/terrain.c" // the .c file, so chunk loading can be checked from inside
 #include "../src/grass.c"
+#include "../src/land.c"
 #include "../src/noise.c"
 #include "../src/props.c"
 #include "../src/shading.c"
+#include "../src/world.c"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -15,12 +17,12 @@ static float Random(int limit) { return (float)GetRandomValue(-limit, limit); }
 static void TestHeights(void) {
     float low = INFINITY, high = -INFINITY;
     int plains = 0, peaks = 0;
-    TerrainSeed(1);
+    LandSeed(1);
     for (float x = -6000; x < 6000; x += 47.3f) {
         for (float z = -6000; z < 6000; z += 47.3f) {
-            float h = LandHeight(x, z);
-            assert(h == LandHeight(x, z));
-            assert(fabsf(h - LandHeight(x + 0.01f, z)) < 0.1f); // no sheer drops
+            float h = PointHeight(x, z);
+            assert(h == PointHeight(x, z));
+            assert(fabsf(h - PointHeight(x + 0.01f, z)) < 0.1f); // no sheer drops
             low = fminf(low, h);
             high = fmaxf(high, h);
             plains += h > 3 && h < 25;
@@ -34,37 +36,37 @@ static void TestHeights(void) {
     // Heights follow the drawn triangles: corners, then the middle of the edge they share
     for (int i = 0; i < 2000; i++) {
         float x = Random(5000), z = Random(5000);
-        assert(TerrainBed(x, z) == LandHeight(x, z));
-        assert(fabsf(TerrainBed(x + 0.5f, z + 0.5f) - (LandHeight(x + 1, z) + LandHeight(x, z + 1)) / 2) < 0.001f);
-        assert(TerrainHeight(x, z) == fmaxf(LandHeight(x, z), 0));
+        assert(LandBed(x, z) == PointHeight(x, z));
+        assert(fabsf(LandBed(x + 0.5f, z + 0.5f) - (PointHeight(x + 1, z) + PointHeight(x, z + 1)) / 2) < 0.001f);
+        assert(LandHeight(x, z) == fmaxf(PointHeight(x, z), 0));
     }
 
     // Still smooth a very long way from the start
     for (float x = 1000000; x < 1000500; x += 0.25f)
-        assert(fabsf(TerrainHeight(x, -x) - TerrainHeight(x + 0.25f, -x)) < 0.6f);
+        assert(fabsf(LandHeight(x, -x) - LandHeight(x + 0.25f, -x)) < 0.6f);
 }
 
 static Vector2 CurrentAt(float x, float z) {
     River here, west, east, north, south;
     LandShape(x, z, &here), LandShape(x - 1, z, &west), LandShape(x + 1, z, &east), LandShape(x, z - 1, &north), LandShape(x, z + 1, &south);
-    return Current(west.across, east.across, north.across, south.across, here.pace);
+    return LandCurrent(west.across, east.across, north.across, south.across, here.pace);
 }
 
 // Something floating down any river stays in the water and is never turned back, until it
 // reaches a lake or the river's end; lakes and dry land have no current
 static void TestRivers(void) {
-    TerrainSeed(1);
+    LandSeed(1);
     int rivers = 0;
     float longest = 0;
     for (int i = 0; i < 20000; i++) {
         float x = Random(5000), z = Random(5000), travelled = 0;
         Vector2 flow = CurrentAt(x, z), last = flow;
-        if (LandHeight(x, z) > 2.6f || LandHeight(x, z) < -14) assert(Vector2Length(flow) < 0.5f);
+        if (PointHeight(x, z) > 2.6f || PointHeight(x, z) < -14) assert(Vector2Length(flow) < 0.5f);
         if (Vector2Length(flow) < 0.95f) continue;
         for (; travelled < 2000; travelled += 2) {
             flow = CurrentAt(x, z);
             if (Vector2Length(flow) < 0.8f) break; // the end is near
-            assert(LandHeight(x, z) < 0);
+            assert(PointHeight(x, z) < 0);
             assert(Vector2DotProduct(Vector2Normalize(flow), Vector2Normalize(last)) > 0.5f);
             Vector2 way = Vector2Normalize(flow);
             x += way.x * 2, z += way.y * 2, last = flow;
@@ -81,9 +83,9 @@ static void TestSeeds(void) {
     static float h[SEEDS][SAMPLES * SAMPLES];
     for (int s = 0; s < SEEDS; s++) {
         float mean = 0, square = 0;
-        TerrainSeed(s);
+        LandSeed(s);
         for (int i = 0; i < SAMPLES * SAMPLES; i++) {
-            h[s][i] = LandHeight((i % SAMPLES) * 1600 - 40000, (i / SAMPLES) * 1600 - 40000);
+            h[s][i] = PointHeight((i % SAMPLES) * 1600 - 40000, (i / SAMPLES) * 1600 - 40000);
             mean += h[s][i] / (SAMPLES * SAMPLES);
         }
         for (int i = 0; i < SAMPLES * SAMPLES; i++) square += (h[s][i] - mean) * (h[s][i] - mean);
@@ -134,7 +136,7 @@ static int CountMissing(Vector3 eye, bool nearestFirst) {
                 continue;
             }
             if (distance > furthestLoaded) furthestLoaded = distance;
-            float h = TerrainHeight(c->x * CHUNK_SIZE + 20, c->z * CHUNK_SIZE + 40);
+            float h = LandHeight(c->x * CHUNK_SIZE + 20, c->z * CHUNK_SIZE + 40);
             assert(h >= c->low && h <= c->high);
         }
     }
@@ -165,10 +167,10 @@ static void TestLoading(void) {
     SetConfigFlags(FLAG_WINDOW_HIDDEN);
     InitWindow(320, 180, "terrain test");
     rlSetClipPlanes(0.5, VIEW_DISTANCE);
-    TerrainSeed(1);
+    LandSeed(1);
 
     Vector3 eye = {-30, 60, 10};
-    TerrainLoad(eye, Progress);
+    WorldLoad(eye, Progress);
     assert(loaded == 1);
     assert(CountMissing(eye, false) == 0);
 
@@ -186,12 +188,12 @@ static void TestLoading(void) {
     Camera3D camera = {.position = eye, .target = {eye.x + 10, 57, eye.z}, .up = {0, 1, 0}, .fovy = 60};
     BeginDrawing();
     BeginMode3D(camera);
-    int drawn = TerrainDraw(eye);
+    int drawn = WorldDraw(eye);
     EndMode3D();
     EndDrawing();
     assert(drawn > 50 && drawn < nearbyCount / 2); // what's ahead, not what's behind
 
-    TerrainUnload();
+    WorldUnload();
     CloseWindow();
 }
 

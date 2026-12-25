@@ -1,8 +1,8 @@
 #include "sound.h"
+#include "land.h"
 #include "noise.h"
 #include "props.h"
 #include "raymath.h"
-#include "terrain.h"
 #include <math.h>
 #include <stdatomic.h>
 
@@ -495,13 +495,13 @@ static float Forest(float x, float z, int reach) {
 }
 
 Ground SoundGroundAt(float x, float z) {
-    float h = TerrainBed(x, z);
+    float h = LandBed(x, z);
     PropKind on = PROP_ROCK;
     if (PropsTop(x, z, &on) > h) return on == PROP_LOG ? GROUND_WOOD : GROUND_ROCK;
     if (h < 0) return GROUND_WATER;
     if (h < 2.5f) return GROUND_SAND;
     if (h > SNOW_LINE) return GROUND_SNOW;
-    float slopeX = TerrainBed(x + 1, z) - h, slopeZ = TerrainBed(x, z + 1) - h;
+    float slopeX = LandBed(x + 1, z) - h, slopeZ = LandBed(x, z + 1) - h;
     if (h > TREE_LINE || slopeX * slopeX + slopeZ * slopeZ > 0.5f) return GROUND_ROCK;
     return Forest(x, z, 1) > 0.3f ? GROUND_LEAVES : GROUND_GRASS;
 }
@@ -515,14 +515,14 @@ Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight) {
         int wet = 0;
         for (int a = 0; a < 8; a++) {
             float x = cosf(a * PI / 4), z = sinf(a * PI / 4);
-            if (TerrainBed(eye.x + rings[r] * x, eye.z + rings[r] * z) >= 0) continue;
+            if (LandBed(eye.x + rings[r] * x, eye.z + rings[r] * z) >= 0) continue;
             waterFrom = Vector2Add(waterFrom, (Vector2){x, z});
             wet++;
         }
         if (wet) water = 1 - r * 0.25f, waterFrom = Vector2Scale(waterFrom, 1.0f / wet);
     }
 
-    float above = eye.y - TerrainHeight(eye.x, eye.z);
+    float above = eye.y - LandHeight(eye.x, eye.z);
     float forest = Forest(eye.x, eye.z, 2);
     float wind = 0.18f + 0.55f * SmoothStep(20, 150, eye.y) + 0.5f * SmoothStep(20, 160, speed) + 0.2f * SmoothStep(5, 40, above);
     float birds = (0.25f + 0.75f * forest) * SmoothStep(TREE_LINE + 20, TREE_LINE - 20, eye.y) * SmoothStep(60, 10, above);

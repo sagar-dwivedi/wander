@@ -1,16 +1,14 @@
 // Run with: make test
 #undef NDEBUG
-#include "../src/deer.c"
-#include "../src/grass.c"
+#include "../src/land.c"
 #include "../src/noise.c"
 #include "../src/props.c"
 #include "../src/shading.c"
-#include "../src/terrain.c"
 #include <assert.h>
 #include <stdio.h>
 
 int main(void) {
-    TerrainSeed(1);
+    LandSeed(1);
     int count[PROP_KINDS] = {0}, tilted = 0, young = 0, forests = 0, clearings = 0;
     for (int blockZ = -40; blockZ < 40; blockZ++) {
         for (int blockX = -40; blockX < 40; blockX++) {
@@ -22,7 +20,7 @@ int main(void) {
                 if (!PropInCell(cx, cz, &p)) continue;
                 assert(PropInCell(cx, cz, &again) && again.position.x == p.position.x && again.size == p.size);
                 assert(CellAt(p.position.x) == cx && CellAt(p.position.z) == cz); // or collision would miss it
-                assert(TerrainBed(p.position.x, p.position.z) >= 3); // never in water
+                assert(LandBed(p.position.x, p.position.z) >= 3); // never in water
                 count[p.kind]++;
                 assert(p.width >= 0.75f && p.width <= 1.25f && (p.kind != PROP_LOG || p.width == 1));
                 if (p.kind != PROP_LOG) slimmest = fminf(slimmest, p.width), broadest = fmaxf(broadest, p.width);
@@ -30,8 +28,8 @@ int main(void) {
                 if (PropIsTree(p.kind)) {
                     here++;
                     young += p.size < 7;
-                    assert(p.size <= TREE_MAX_HEIGHT && TerrainBed(p.position.x, p.position.z) < TREE_LINE);
-                    if (p.kind == PROP_BROADLEAF) assert(TerrainBed(p.position.x, p.position.z) < 32);
+                    assert(p.size <= TREE_MAX_HEIGHT && LandBed(p.position.x, p.position.z) < TREE_LINE);
+                    if (p.kind == PROP_BROADLEAF) assert(LandBed(p.position.x, p.position.z) < 32);
                     // Pushed out from any side, to just touching the trunk
                     float x = p.position.x + 0.1f, z = p.position.z - 0.2f;
                     Vector2 push = PropsPush(x, z, 0.35f);
@@ -44,7 +42,7 @@ int main(void) {
                     assert(PropsGround(p.position.x - dx, p.position.z - dz) >= top - p.tilt * p.size * 0.4f);
                     for (int end = -1; end <= 1; end += 2) // both ends rest on the ground
                         assert(fabsf(p.position.y + p.tilt * end * p.size / 2 -
-                                     TerrainBed(p.position.x + dx * 1.25f * end, p.position.z + dz * 1.25f * end)) < 0.01f);
+                                     LandBed(p.position.x + dx * 1.25f * end, p.position.z + dz * 1.25f * end)) < 0.01f);
                     tilted += fabsf(p.tilt) * p.size > 0.6f;
                 } else if (p.kind == PROP_ROCK) {
                     assert(PropsGround(p.position.x, p.position.z) >= p.position.y + ROCK_HEIGHT * p.size - 0.001f);

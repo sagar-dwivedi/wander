@@ -1,12 +1,10 @@
 // Run with: make sounds
 #include "raylib.h"
-#include "../src/deer.c"
-#include "../src/grass.c"
+#include "../src/land.c"
 #include "../src/noise.c"
 #include "../src/props.c"
 #include "../src/shading.c"
 #include "../src/sound.c"
-#include "../src/terrain.c"
 #include "../src/weather.c"
 #include <stdio.h>
 

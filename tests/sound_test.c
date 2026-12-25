@@ -1,13 +1,11 @@
 // Run with: make test
 #undef NDEBUG
 #include "raylib.h"
-#include "../src/deer.c"
-#include "../src/grass.c"
+#include "../src/land.c"
 #include "../src/noise.c"
 #include "../src/props.c"
 #include "../src/shading.c"
 #include "../src/sound.c"
-#include "../src/terrain.c"
 #include "../src/weather.c"
 #include <assert.h>
 #include <stdio.h>
@@ -133,15 +131,15 @@ int main(void) {
     Loudness(4);
 
     // The ground underfoot and the surroundings come from the world itself
-    TerrainSeed(1);
+    LandSeed(1);
     int seen[GROUND_KINDS] = {0}, nearWater = 0, quiet = 0;
     for (int i = 0; i < 20000; i++) {
         float x = (i % 200) * 61.0f - 6000, z = (float)(i / 200) * 113.0f - 6000;
         Ground g = SoundGroundAt(x, z);
         seen[g]++;
-        if (g == GROUND_WATER) assert(TerrainBed(x, z) < 0);
+        if (g == GROUND_WATER) assert(LandBed(x, z) < 0);
         if (i % 20) continue;
-        Vector3 at = {x, TerrainHeight(x, z) + 1.8f, z};
+        Vector3 at = {x, LandHeight(x, z) + 1.8f, z};
         Ambience a = SoundAmbience(at, 0, 0.6f), night = SoundAmbience(at, 0, -0.5f);
         assert(night.birds == 0 && night.insects >= a.insects);
         assert(a.wind >= 0 && a.wind <= 1 && a.water >= 0 && a.water <= 1 && a.birds >= 0 && a.birds <= 1);
@@ -157,7 +155,7 @@ int main(void) {
     // Birds sit in real trees in range, on the side they are heard, and stay in them while the player turns
     float wx = 0, wz = 0;
     while (Forest(wx, wz, 4) < 0.7f) wx += 16;
-    Vector3 here = {wx, TerrainHeight(wx, wz) + 1.8f, wz};
+    Vector3 here = {wx, LandHeight(wx, wz) + 1.8f, wz};
     memset(trees, 0, sizeof trees);
     for (int i = 0; i < 40; i++) Perch(here, (Vector3){0, 0, -1}, true);
     for (int i = 0; i < SINGERS; i++) {

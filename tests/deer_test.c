@@ -1,11 +1,10 @@
 // Run with: make test
 #undef NDEBUG
 #include "../src/deer.c"
-#include "../src/grass.c"
+#include "../src/land.c"
 #include "../src/noise.c"
 #include "../src/props.c"
 #include "../src/shading.c"
-#include "../src/terrain.c"
 #include <assert.h>
 #include <stdio.h>
 #include <sys/mman.h>
@@ -25,7 +24,7 @@ static void Fresh(void) {
     DeerUpdate((Vector3){0, 500, 0}, 0);
 }
 
-static Vector3 Standing(float x, float z) { return (Vector3){x, TerrainHeight(x, z) + 1.8f, z}; }
+static Vector3 Standing(float x, float z) { return (Vector3){x, LandHeight(x, z) + 1.8f, z}; }
 
 // The mood of a deer facing (or turned from) someone standing still this far off
 static Mood StoodBy(float distance, bool behind) {
@@ -112,7 +111,7 @@ static void Chases(void) {
 }
 
 int main(void) {
-    TerrainSeed(1);
+    LandSeed(1);
     Vector3 eye = {0, 500, 0}; // high above: nobody to run from
     DeerUpdate(eye, 0);
     int total = 0;
@@ -165,7 +164,7 @@ int main(void) {
                 int n = Shape(&d, (Vector3){d.x, 0, d.z}, v);
                 assert(n > 0 && n <= DEER_VERTICES);
                 float sunk = INFINITY;
-                for (int t = 0; t < n; t++) sunk = fminf(sunk, v[t].y - TerrainBed(v[t].x + d.x, v[t].z + d.z));
+                for (int t = 0; t < n; t++) sunk = fminf(sunk, v[t].y - LandBed(v[t].x + d.x, v[t].z + d.z));
                 assert(sunk > -0.12f && sunk < 0.08f);
             }
         }

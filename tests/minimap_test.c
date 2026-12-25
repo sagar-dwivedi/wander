@@ -1,11 +1,8 @@
+#include "../src/land.c"
 #include "../src/minimap.c"
 #include "../src/noise.c"
 #include "../src/props.c"
 #include "../src/shading.c"
-#include "../src/deer.c"
-#include "../src/grass.c"
-#include "../src/terrain.c"
-#include "../src/weather.c"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,7 +18,7 @@ static void Check(int cellX, int cellZ) {
 }
 
 int main(void) {
-    TerrainSeed(1);
+    LandSeed(1);
     behind = true;
     for (int i = 0; i < MAP_SIDE * MAP_SIDE; i++) shownCells[i / MAP_SIDE][i % MAP_SIDE].x = 1 << 30;
     assert(Refresh(0, 0, MAP_SIDE * MAP_SIDE) == MAP_SIDE * MAP_SIDE);
@@ -39,7 +36,7 @@ int main(void) {
     for (int z = -64; z < 64; z++) {
         for (int x = -64; x < 64; x++) {
             Color c = CellColor(x, z);
-            bool wet = TerrainBed((x + 0.5f) * PROP_CELL, (z + 0.5f) * PROP_CELL) < 0;
+            bool wet = LandBed((x + 0.5f) * PROP_CELL, (z + 0.5f) * PROP_CELL) < 0;
             assert(wet == (c.b > c.g && c.g > c.r && c.b - c.r > 40)); // blue is water, and only water
             water += wet, trees += c.g > c.r + 15 && c.r < 80 && !wet;
         }

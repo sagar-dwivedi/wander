@@ -1,8 +1,6 @@
 // Run with: make test
 #undef NDEBUG
-#include "../src/deer.c"
-#include "../src/terrain.c"
-#include "../src/grass.c"
+#include "../src/land.c"
 #include "../src/noise.c"
 #include "../src/props.c"
 #include "../src/shading.c"
@@ -32,7 +30,7 @@ static Player StandWhere(float least, float most) {
     for (int i = 0; i < 4000000; i++) {
         float x = (i % 2000) * 3.0f - 3000, z = (float)(i / 2000) * 3.0f - 3000;
         float s = Vector2Length(Slope(x, z));
-        if (TerrainBed(x, z) < 6 || s < least || s > most) continue;
+        if (LandBed(x, z) < 6 || s < least || s > most) continue;
         bool clear = true;
         for (int dz = -12; dz <= 12 && clear; dz += 2)
             for (int dx = -12; dx <= 12 && clear; dx += 2) {
@@ -114,7 +112,7 @@ static void NoJolts(void) {
     float worst = 0;
     for (int run = 0; run < 100; run++) {
         float x = rand() % 8000 - 4000, z = rand() % 8000 - 4000, a = (rand() % 628) / 100.0f;
-        if (TerrainBed(x, z) < 3) { run--; continue; }
+        if (LandBed(x, z) < 3) { run--; continue; }
         float eye = Footing(x, z) + EYE_HEIGHT;
         Player p = {.camera = {.position = {x, eye, z}, .target = {x + cosf(a) * 10, eye, z + sinf(a) * 10}, .up = {0, 1, 0}, .fovy = 60}, .grounded = true};
         for (int i = 0; i < 600; i++) {
@@ -133,11 +131,11 @@ static void NoJolts(void) {
 
 int main(void) {
     for (int seed = 0; seed < 20; seed++) {
-        TerrainSeed(seed);
+        LandSeed(seed);
         Player p = PlayerSpawn();
         assert(Feet(&p) >= 2.99f && p.grounded && !p.flying);
     }
-    TerrainSeed(1);
+    LandSeed(1);
 
     // Jumps are the same height at any frame rate
     float expected = JUMP_SPEED * JUMP_SPEED / (2 * GRAVITY);
@@ -154,7 +152,7 @@ int main(void) {
         Vector3 before = p.camera.position;
         PlayerUpdate(&p, (PlayerInput){.move = {1, 1, 1}, .fast = true}, 1 / 60.0f);
         Vector3 now = p.camera.position;
-        float bed = TerrainBed(now.x, now.z);
+        float bed = LandBed(now.x, now.z);
         // On the ground, or a step below what's being climbed onto; otherwise falling towards it
         float footing = Footing(now.x, now.z);
         if (p.grounded) assert(Feet(&p) <= footing + 0.001f && footing - Feet(&p) < EYE_HEIGHT);
@@ -192,7 +190,7 @@ int main(void) {
     // Flying never goes underground; switching to walking falls, then lands
     p.flying = true;
     for (int i = 0; i < 200; i++) PlayerUpdate(&p, (PlayerInput){.move = {1, 0, -1}, .fast = true}, 0.1f);
-    assert(Feet(&p) >= TerrainHeight(p.camera.position.x, p.camera.position.z) - 0.001f);
+    assert(Feet(&p) >= LandHeight(p.camera.position.x, p.camera.position.z) - 0.001f);
     for (int i = 0; i < 20; i++) PlayerUpdate(&p, (PlayerInput){.move = {0, 0, 1}}, 0.1f);
     for (int i = 0; i < 100; i++) PlayerUpdate(&p, (PlayerInput){.move = {0, 0, 1}, .fast = true}, 0.1f);
     assert(fabsf(p.camera.position.y - CEILING) < 0.01f); // nor out of sight of the land

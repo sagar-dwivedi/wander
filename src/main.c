@@ -1,4 +1,5 @@
 #include "deer.h"
+#include "land.h"
 #include "minimap.h"
 #include "player.h"
 #include "rain.h"
@@ -7,6 +8,7 @@
 #include "shading.h"
 #include "sound.h"
 #include "terrain.h"
+#include "world.h"
 #include <math.h>
 
 #define MOUSE_SENSITIVITY 0.1f // degrees per pixel
@@ -33,7 +35,7 @@ static void Wade(const Player *player) {
     bool stepped = player->steps != steps, landed = player->grounded && !grounded;
     steps = player->steps, grounded = player->grounded;
     Vector3 at = player->camera.position;
-    if (player->flying || !(landed || (stepped && grounded)) || TerrainBed(at.x, at.z) >= 0) return;
+    if (player->flying || !(landed || (stepped && grounded)) || LandBed(at.x, at.z) >= 0) return;
     if (at.y > 1.75f) return; // standing on a rock or log above the water
     TerrainRipple(at.x, at.z, landed ? 1 : 0.5f);
 }
@@ -69,9 +71,9 @@ int main(void) {
     rlSetClipPlanes(0.3, VIEW_DISTANCE); // near enough not to cut into steep hillsides
 
     const unsigned int seed = 1; // change this number for a different world
-    TerrainSeed(seed);
+    LandSeed(seed);
     Player player = PlayerSpawn();
-    TerrainLoad(player.camera.position, ShowLoading);
+    WorldLoad(player.camera.position, ShowLoading);
     MinimapLoad(player.camera.position, seed);
     RainLoad();
     SoundLoad();
@@ -112,7 +114,7 @@ int main(void) {
         BeginDrawing();
         ClearBackground(BLACK);
         BeginMode3D(view);
-        int drawn = TerrainDraw(eye);
+        int drawn = WorldDraw(eye);
         RainDraw(eye, weather, seconds);
         EndMode3D();
         const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, P mark place, M mute, Esc quit"
@@ -138,7 +140,7 @@ int main(void) {
     SoundUnload();
     RainUnload();
     MinimapUnload();
-    TerrainUnload();
+    WorldUnload();
     CloseWindow();
     return 0;
 }

@@ -1,8 +1,8 @@
 #include "minimap.h"
+#include "land.h"
 #include "props.h"
 #include "raymath.h"
 #include "rlgl.h"
-#include "terrain.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,10 +30,10 @@ static char marksPath[512]; // where they are kept; empty to keep them only for 
 
 static Color CellColor(int cellX, int cellZ) {
     float x = (cellX + 0.5f) * PROP_CELL, z = (cellZ + 0.5f) * PROP_CELL;
-    float height = TerrainBed(x, z);
+    float height = LandBed(x, z);
     if (height < 0) return ColorLerp((Color){96, 158, 190, 255}, (Color){38, 84, 128, 255}, fminf(-height / 8, 1));
 
-    float east = (TerrainBed(x + 4, z) - height) / 4, south = (TerrainBed(x, z + 4) - height) / 4;
+    float east = (LandBed(x + 4, z) - height) / 4, south = (LandBed(x, z + 4) - height) / 4;
     Prop prop;
     Color c = height > SNOW_LINE ? (Color){226, 232, 240, 255}
             : height > TREE_LINE || hypotf(east, south) > 0.9f ? (Color){134, 128, 118, 255}

@@ -2,6 +2,7 @@
 #define SHADING_H
 
 #include "raylib.h"
+#include "land.h"
 #include "terrain.h"
 #include "weather.h"
 

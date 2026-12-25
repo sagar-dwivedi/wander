@@ -1,10 +1,10 @@
 #include "deer.h"
+#include "land.h"
 #include "noise.h"
 #include "props.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include "shading.h"
-#include "terrain.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -82,9 +82,9 @@ static void Alarm(Herd *herd, const Deer *d) {
 
 // Whether a deer may stand here: dry, not too steep, and clear of trunks, rocks and logs
 static bool Open(float x, float z) {
-    float y = TerrainBed(x, z);
+    float y = LandBed(x, z);
     if (y < 1 || y > TREE_LINE) return false;
-    if (fabsf(TerrainBed(x + 1, z) - y) > 0.8f || fabsf(TerrainBed(x, z + 1) - y) > 0.8f) return false;
+    if (fabsf(LandBed(x + 1, z) - y) > 0.8f || fabsf(LandBed(x, z + 1) - y) > 0.8f) return false;
     Vector2 push = PropsPush(x, z, 0.8f);
     return push.x == 0 && push.y == 0 && PropsGround(x, z) <= y;
 }
@@ -292,7 +292,7 @@ void DeerUpdate(Vector3 eye, float seconds) {
     float moved = hypotf(eye.x - last.x, eye.z - last.z);
     last = eye;
     threat.x = eye.x, threat.z = eye.z;
-    threat.height = fmaxf(eye.y - TerrainHeight(eye.x, eye.z) - 2, 0); // flying high is no danger
+    threat.height = fmaxf(eye.y - LandHeight(eye.x, eye.z) - 2, 0); // flying high is no danger
     threat.speed = seconds > 0 && moved < 20 ? moved / seconds : 0; // a big jump is not movement
 
     WakeAndSleep(eye);
@@ -371,8 +371,8 @@ static void Step(float phase, float run, float *ahead, float *lift) {
 static int Shape(const Deer *d, Vector3 eye, DeerVertex *out) {
     float cosine = cosf(d->heading), sine = sinf(d->heading), s = d->size;
     // The body tilts with the ground under its front and back legs
-    float front = TerrainBed(d->x + cosine * 0.38f * s, d->z + sine * 0.38f * s);
-    float back = TerrainBed(d->x - cosine * 0.42f * s, d->z - sine * 0.42f * s);
+    float front = LandBed(d->x + cosine * 0.38f * s, d->z + sine * 0.38f * s);
+    float back = LandBed(d->x - cosine * 0.42f * s, d->z - sine * 0.42f * s);
     Body b = {.out = out, .size = s};
     b.forward = Vector3Normalize((Vector3){cosine * 0.8f * s, front - back, sine * 0.8f * s});
     b.right = (Vector3){-sine, 0, cosine};
@@ -422,7 +422,7 @@ static int Shape(const Deer *d, Vector3 eye, DeerVertex *out) {
         ahead *= d->gait, lift *= d->gait;
         float along = legs[i].x + ahead;
         float fx = d->x + (cosine * along - sine * legs[i].z) * s, fz = d->z + (sine * along + cosine * legs[i].z) * s;
-        Vector3 hoof = {fx - eye.x, TerrainBed(fx, fz) + lift * s + hop - eye.y, fz - eye.z}; // each on its own ground
+        Vector3 hoof = {fx - eye.x, LandBed(fx, fz) + lift * s + hop - eye.y, fz - eye.z}; // each on its own ground
         Vector3 top = Place(&b, legs[i].x, 0.74f, legs[i].z);
         Vector3 knee = Vector3Lerp(top, hoof, 0.52f); // hocks point back, fore knees lift forwards
         knee = Vector3Add(knee, Vector3Scale(b.forward, (legs[i].hind ? -0.13f : 0.015f + lift * 1.2f) * s));

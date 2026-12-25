@@ -1,4 +1,5 @@
 #include "props.h"
+#include "land.h"
 #include "noise.h"
 #include "raymath.h"
 #include "rlgl.h"
@@ -35,9 +36,9 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
     float treeChance = 0.02f + 0.83f * forest;
     if (chance > treeChance + 0.1f) return false; // most cells stop here, before the slower part
 
-    float y = TerrainBed(x, z);
+    float y = LandBed(x, z);
     if (y < 3) return false;
-    float slopeX = TerrainBed(x + 1, z) - y, slopeZ = TerrainBed(x, z + 1) - y;
+    float slopeX = LandBed(x + 1, z) - y, slopeZ = LandBed(x, z + 1) - y;
     bool steep = slopeX * slopeX + slopeZ * slopeZ > 0.5f; // about 35 degrees
 
     *prop = (Prop){.position = {x, y, z}, .turn = Fraction(a >> 20) * 2 * PI,
@@ -53,7 +54,7 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
                 prop->size = 3.5f + 3.5f * size;
                 float dx = cosf(prop->turn) * prop->size / 2, dz = sinf(prop->turn) * prop->size / 2;
                 // Lies from one end to the other, unless a hump or hollow would leave it buried or in the air
-                float one = TerrainBed(x - dx, z - dz), other = TerrainBed(x + dx, z + dz), middle = (one + other) / 2;
+                float one = LandBed(x - dx, z - dz), other = LandBed(x + dx, z + dz), middle = (one + other) / 2;
                 if (fminf(one, other) < 1 || fabsf(middle - y) > 0.6f) return false; // nor with an end in water
                 prop->position.y = middle;
                 prop->tilt = (other - one) / prop->size;
