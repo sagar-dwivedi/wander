@@ -201,6 +201,17 @@ int main(void) {
     for (int i = 0; i < 100; i++) PlayerUpdate(&p, (PlayerInput){0}, 0.1f);
     assert(p.grounded && fabsf(Feet(&p) - Footing(p.camera.position.x, p.camera.position.z)) < 0.001f);
 
+    // Looking straight down and up again keeps the way the player faces, even far from the start
+    for (int i = 0; i < 40; i++) {
+        p = PlayerSpawn();
+        p.flying = true;
+        p.camera.position.x += 65536 + i * 3.37f, p.camera.target.x += 65536 + i * 3.37f;
+        PlayerUpdate(&p, (PlayerInput){.look = {i * 9, 0}}, 1 / 60.0f);
+        Vector2 before = Forward(&p.camera);
+        for (int k = 0; k < 120; k++) PlayerUpdate(&p, (PlayerInput){.look = {0, k < 80 ? 3 : -3}}, 1 / 60.0f);
+        assert(Vector2Distance(before, Forward(&p.camera)) < 0.005f); // a quarter of a degree
+    }
+
     puts("player tests passed");
     return 0;
 }

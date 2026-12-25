@@ -6,6 +6,9 @@
 
 #define EYE_HEIGHT 1.8f
 #define BODY_RADIUS 0.35f
+// How far off the point looked at is, each way. Rounding shifts it by more the further from the start
+// it is; were it near, looking straight down would lose the way the player faces.
+#define LOOK_AHEAD 7000
 #define WALK_SPEED 7.0f // units per second
 #define RUN_SPEED 16.0f
 #define FLY_SPEED 40.0f
@@ -42,7 +45,7 @@ Player PlayerSpawn(void) {
     return (Player){
         .camera = {
             .position = {x, eye, 0},
-            .target = {x + 10, eye, 10},
+            .target = {x + LOOK_AHEAD, eye, LOOK_AHEAD},
             .up = {0, 1, 0},
             .fovy = 60,
             .projection = CAMERA_PERSPECTIVE,
