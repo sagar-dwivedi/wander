@@ -28,14 +28,16 @@ static const char *grassVertexShader =
     "out float up;\n"    // 0 at the root, 1 at the tip
     "flat out float stone;\n"
     GROUND_GLSL
+    POINT_GLSL
     "float random(uint n) {\n"
     "    n = (n ^ 61u) ^ (n >> 16); n *= 9u; n ^= n >> 4; n *= 0x27d4eb2du; n ^= n >> 15;\n"
     "    return float(n & 65535u) / 65536.0;\n"
     "}\n"
     "void main() {\n"
-    "    int plant = gl_VertexID / 9, corner = gl_VertexID % 9, point = first + gl_InstanceID;\n"
+    "    int plant = gl_VertexID / 9, corner = gl_VertexID % 9;\n"
+    "    ivec2 cell = pointPlace(first + gl_InstanceID);\n"
+    "    int point = cell.y * SIDE + cell.x;\n"
     "    uint id = (uint(point) * 128u + uint(plant)) * 8u + uint(seed) * 0x9e3779b1u;\n"
-    "    ivec2 cell = ivec2(point % SIDE, point / SIDE);\n"
     "    vec2 offset = vec2(random(id), random(id + 1u));\n"
     "    vec2 n = slope * 2.0 - 1.0;\n"
     "    ground = vec3(n.x, sqrt(max(1.0 - dot(n, n), 0.01)), n.y);\n"
@@ -45,8 +47,8 @@ static const char *grassVertexShader =
     "    vec4 mid = textureLod(noise, world / 32.0, 0.0), wide = textureLod(noise, world / 256.0, 0.0);\n"
     "    float h = raggedHeight(land, mid, wide), rocky = rockiness(ground.y, h, mid);\n"
     "    float grassy = smoothstep(1.5, 3.5, h) * (1.0 - rocky);\n"
-    // Each plant shrinks away as it nears its reach. GrassReach must match.
-    "    float far = length(root.xz);\n"
+    // Each plant shrinks away as it nears its reach. GrassStanding must match.
+    "    float far = length(root);\n"
     "    float reach = " TO_STRING(GRASS_RANGE) ".0 / (1.0 + " TO_STRING(CROWDING) ".0 * (float(plant) + 0.5) / " TO_STRING(GRASS_PLANTS) ".0);\n"
     "    float size = clamp((reach - far) / (reach * 0.3), 0.0, 1.0);\n"
     "    float kind = random(id + 2u), pick = random(id + 3u), turn = random(id + 4u) * 6.283;\n"
@@ -58,7 +60,7 @@ static const char *grassVertexShader =
     "    bool litter = !grows && !fern && canopy > 0.3 && land > 0.5 && kind > 0.90;\n"
     "    bool mushroom = litter && kind > 0.9985;\n"
     "    bool pebble = land > 0.1 && h < " TO_STRING(SNOW_LINE) ".0 - 12.0 && kind < (grows ? 0.002 : 0.035);\n"
-    "    if (size <= 0.0 || !(grows || pebble || fern || litter) || cell.x == SIDE - 1 || cell.y == SIDE - 1) {\n"
+    "    if (size <= 0.0 || !(grows || pebble || fern || litter)) {\n"
     "        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);\n" // off screen
     "        return;\n"
     "    }\n"
@@ -163,7 +165,7 @@ void GrassLoad(void) {
 
 void GrassUnload(void) { UnloadShader(grassShader.shader); }
 
-float GrassReach(int plant) { return GRASS_RANGE / (1 + CROWDING * (plant + 0.5f) / GRASS_PLANTS); }
+static float GrassReach(int plant) { return GRASS_RANGE / (1 + CROWDING * (plant + 0.5f) / GRASS_PLANTS); }
 
 int GrassStanding(float distance) {
     int plants = 0;
@@ -182,9 +184,9 @@ void GrassChunk(Vector3 origin, unsigned int seed) {
     rlSetUniform(grassSeed, &bits, RL_SHADER_UNIFORM_INT, 1);
 }
 
-void GrassDraw(int firstPoint, int points, int firstPlant, int plants) {
+void GrassDraw(int firstPoint, int points, int plants) {
     rlSetUniform(grassFirst, &firstPoint, RL_SHADER_UNIFORM_INT, 1);
-    rlDrawVertexArrayInstanced(firstPlant * PLANT_VERTICES, plants * PLANT_VERTICES, points);
+    rlDrawVertexArrayInstanced(0, plants * PLANT_VERTICES, points);
 }
 
 void GrassEnd(void) { rlEnableBackfaceCulling(); }

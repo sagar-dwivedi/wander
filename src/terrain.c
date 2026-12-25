@@ -13,14 +13,13 @@
 
 #define SIDE (CHUNK_SIZE + 1) // vertices per side
 #define GRID 32 // slots per side; must be a power of two
-#define BLOCK 8 // units per side of the squares whose lowest ground is kept, for seeing whether land hides water
 #define BLOCKS (CHUNK_SIZE / BLOCK) // per side of a chunk; must be a power of two
 #define BUILD_SECONDS 0.001 // most time spent building land per frame
 #define LOAD_SECONDS 0.025 // of building between updates of the loading screen
 #define INDEX_ROOM (2 * CHUNK_SIZE * CHUNK_SIZE * 6) // the coarser levels together need less than the finest
 #define GL_SHORT 0x1402 // rlgl has no name for this one
 
-// 8 bytes. The vertex shader works out x and z from the vertex number.
+// 8 bytes. The vertex shaders work out x and z from the vertex number.
 typedef struct {
     short height;                   // below 0 is under water
     unsigned char normalX, normalZ; // -1..1 stored as 0..255
@@ -41,7 +40,7 @@ typedef struct {
     int x, z;              // which chunk is in this slot, counted in chunks
     float low, high;
     float detailFrom[DETAILS]; // how far away each level of detail will do
-    float lowest[BLOCKS][BLOCKS]; // ground in each block, below 0 if any of it is under water
+    float lowest[BLOCKS][BLOCKS], highest[BLOCKS][BLOCKS]; // ground in each block, below 0 under water
     Prop props[PROPS_PER_CHUNK];
     int propCount;
 } Chunk;
@@ -68,7 +67,6 @@ static int nextRipple;
 
 static const char *vertexShader =
     "#version 330\n"
-    "const int SIDE = " TO_STRING(CHUNK_SIZE) " + 1;\n"
     "layout(location = 0) in float steps;\n"
     "layout(location = 1) in vec2 slope;\n"
     "layout(location = 2) in float canopy;\n"
@@ -80,10 +78,12 @@ static const char *vertexShader =
     "out vec2 normalXZ;\n"
     "out float cover;\n"
     "out vec2 current;\n"
+    POINT_GLSL
     "void main() {\n"
+    "    ivec2 place = pointPlace(gl_VertexID);\n"
     "    float height = steps / " TO_STRING(HEIGHT_STEPS) ".0;\n"
     "    land = height;\n"
-    "    position = origin + vec3(gl_VertexID % SIDE, max(height, 0.0), gl_VertexID / SIDE);\n"
+    "    position = origin + vec3(place.x, max(height, 0.0), place.y);\n"
     "    normalXZ = slope * 2.0 - 1.0;\n"
     "    cover = canopy;\n"
     "    current = flow * 2.0 - 1.0;\n"
@@ -310,10 +310,14 @@ static void ShapeChunk(Chunk *chunk, int chunkX, int chunkZ, Vertex vertices[SID
     chunk->high = high;
     for (int i = 0; i < DETAILS; i++) chunk->detailFrom[i] = fmaxf(details[i].from, Stray(vertices, details[i].step) / MOST_STRAY);
     for (int i = 0; i < BLOCKS * BLOCKS; i++) {
-        float *lowest = &chunk->lowest[i / BLOCKS][i % BLOCKS];
-        *lowest = INFINITY;
-        for (int k = 0; k < (BLOCK + 1) * (BLOCK + 1); k++) // with the vertices shared with the next block
-            *lowest = fminf(*lowest, h[i / BLOCKS * BLOCK + k / (BLOCK + 1) + 1][i % BLOCKS * BLOCK + k % (BLOCK + 1) + 1]);
+        float lowest = INFINITY, highest = -INFINITY;
+        for (int k = 0; k < (BLOCK + 1) * (BLOCK + 1); k++) { // with the vertices shared with the next block
+            float y = h[i / BLOCKS * BLOCK + k / (BLOCK + 1) + 1][i % BLOCKS * BLOCK + k % (BLOCK + 1) + 1];
+            lowest = fminf(lowest, y);
+            highest = fmaxf(highest, y);
+        }
+        chunk->lowest[i / BLOCKS][i % BLOCKS] = lowest;
+        chunk->highest[i / BLOCKS][i % BLOCKS] = highest;
     }
     chunk->propCount = 0;
     int cells = CHUNK_SIZE / PROP_CELL;
@@ -322,9 +326,18 @@ static void ShapeChunk(Chunk *chunk, int chunkX, int chunkZ, Vertex vertices[SID
             if (PropInCell(chunkX * cells + x, chunkZ * cells + z, &chunk->props[chunk->propCount])) chunk->propCount++;
 }
 
+// Where the graphics chip keeps a point of a chunk. POINT_GLSL is the way back.
+static int PointNumber(int x, int z) {
+    if (x == CHUNK_SIZE && z < CHUNK_SIZE) return CHUNK_SIZE * CHUNK_SIZE + z;
+    if (z == CHUNK_SIZE) return CHUNK_SIZE * CHUNK_SIZE + CHUNK_SIZE + x;
+    return (z / BLOCK * BLOCKS + x / BLOCK) * BLOCK * BLOCK + z % BLOCK * BLOCK + x % BLOCK;
+}
+
 // Hands a shaped chunk to the graphics chip, which only the main thread may do
-static void UploadChunk(Chunk *chunk, const Vertex vertices[SIDE * SIDE]) {
-    const int bytes = SIDE * SIDE * (int)sizeof(Vertex);
+static void UploadChunk(Chunk *chunk, const Vertex rows[SIDE * SIDE]) {
+    Vertex vertices[SIDE * SIDE];
+    const int bytes = sizeof vertices;
+    for (int i = 0; i < SIDE * SIDE; i++) vertices[PointNumber(i % SIDE, i / SIDE)] = rows[i];
     if (chunk->vao) {
         rlUpdateVertexBuffer(chunk->vbo, vertices, bytes, 0);
         return;
@@ -385,8 +398,10 @@ static int BuildIndices(unsigned short *indices) {
 
 static unsigned int LoadIndices(void) {
     unsigned short indices[INDEX_ROOM];
+    int count = BuildIndices(indices);
+    for (int i = 0; i < count; i++) indices[i] = (unsigned short)PointNumber(indices[i] % SIDE, indices[i] / SIDE);
     // Loaded as a plain buffer because an index buffer can't be bound without a VAO
-    return rlLoadVertexBuffer(indices, BuildIndices(indices) * (int)sizeof *indices, false);
+    return rlLoadVertexBuffer(indices, count * (int)sizeof *indices, false);
 }
 
 static int CompareOffsets(const void *a, const void *b) {
@@ -496,44 +511,29 @@ int TerrainDraw(Matrix mvp, Vector3 eye, bool shadow) {
     return drawn;
 }
 
+// Each block of points grows only as many plants as can be seen from its distance
 void TerrainDrawGrass(Matrix mvp, Vector3 eye) {
     Frustum view = FrustumFromMatrix(mvp);
     GrassBegin(mvp);
     rlEnableVertexArray(grassVao);
-    float dense = GrassReach(GRASS_SPARSE);
     int eyeX = (int)floorf(eye.x / CHUNK_SIZE), eyeZ = (int)floorf(eye.z / CHUNK_SIZE);
     int reach = GRASS_RANGE / CHUNK_SIZE + 1;
     for (int z = eyeZ - reach; z <= eyeZ + reach; z++) {
         for (int x = eyeX - reach; x <= eyeX + reach; x++) {
             const Chunk *chunk = &chunks[z & (GRID - 1)][x & (GRID - 1)];
-            if (!chunk->vao || chunk->x != x || chunk->z != z || chunk->high <= 0) continue;
+            if (!chunk->vao || chunk->x != x || chunk->z != z) continue;
             Vector3 origin = {(float)(x * CHUNK_SIZE) - eye.x, -eye.y, (float)(z * CHUNK_SIZE) - eye.z};
-            float distance = hypotf(Gap(origin.x, CHUNK_SIZE), Gap(origin.z, CHUNK_SIZE));
-            BoundingBox box = {{origin.x - 1, origin.y + chunk->low - 1, origin.z - 1},
-                               {origin.x + CHUNK_SIZE + 1, origin.y + chunk->high + 1, origin.z + CHUNK_SIZE + 1}};
-            if (distance >= GRASS_RANGE || !FrustumSeesBox(&view, box)) continue;
-
-            // A few plants all over the chunk
             GrassChunk(origin, NoiseHash(x, z, 3));
-            SetVertexLayout(chunk->vbo, 0, 1);
-            int standing = GrassStanding(distance);
-            GrassDraw(0, SIDE * SIDE, 0, standing < GRASS_SPARSE ? standing : GRASS_SPARSE);
-
-            // Many more in a circle around the camera, one row of points at a time
-            if (distance >= dense) continue;
-            for (int row = 0; row < CHUNK_SIZE; row++) {
-                float dz = Gap(origin.z + row, 1);
-                if (dz >= dense) continue;
-                float half = sqrtf(dense * dense - dz * dz);
-                int from = (int)Clamp(floorf(-half - origin.x), 0, CHUNK_SIZE), to = (int)Clamp(ceilf(half - origin.x), 0, CHUNK_SIZE);
-                box.min.x = origin.x + from - 1;
-                box.max.x = origin.x + to + 1;
-                box.min.z = origin.z + row - 1;
-                box.max.z = origin.z + row + 2;
-                if (from >= to || !FrustumSeesBox(&view, box)) continue;
-                int first = row * SIDE + from;
+            for (int i = 0; i < BLOCKS * BLOCKS; i++) {
+                int across = i % BLOCKS, down = i / BLOCKS;
+                float low = chunk->lowest[down][across], high = chunk->highest[down][across];
+                Vector3 corner = Vector3Add(origin, (Vector3){(float)(across * BLOCK), low, (float)(down * BLOCK)});
+                int plants = GrassStanding(Vector3Length((Vector3){Gap(corner.x, BLOCK), Gap(corner.y - 1, high - low + 2), Gap(corner.z, BLOCK)}));
+                BoundingBox box = {Vector3SubtractValue(corner, 1), Vector3Add(corner, (Vector3){BLOCK + 1, high - low + 1, BLOCK + 1})};
+                if (!plants || high <= 0 || !FrustumSeesBox(&view, box)) continue;
+                int first = i * BLOCK * BLOCK;
                 SetVertexLayout(chunk->vbo, first, 1);
-                GrassDraw(first, to - from, GRASS_SPARSE, GrassStanding(dz) - GRASS_SPARSE);
+                GrassDraw(first, BLOCK * BLOCK, plants);
             }
         }
     }

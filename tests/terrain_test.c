@@ -103,7 +103,8 @@ static void TestSeeds(void) {
         float mean = 0, square = 0;
         LandSeed(s);
         for (int i = 0; i < SAMPLES * SAMPLES; i++) {
-            h[s][i] = PointHeight((i % SAMPLES) * 1600 - 40000, (i / SAMPLES) * 1600 - 40000);
+            int across = i % SAMPLES, down = i / SAMPLES;
+            h[s][i] = PointHeight(across * 1600 - 40000, down * 1600 - 40000);
             mean += h[s][i] / (SAMPLES * SAMPLES);
         }
         for (int i = 0; i < SAMPLES * SAMPLES; i++) square += (h[s][i] - mean) * (h[s][i] - mean);
@@ -161,6 +162,20 @@ static void TestDetails(void) {
         }
         assert(covered == 2 * CHUNK_SIZE * CHUNK_SIZE && edges == 4 * CHUNK_SIZE);
         assert(level == 0 || details[level].count < details[level - 1].count / 2 + 1);
+    }
+}
+
+// Every point of a chunk gets a number of its own, and each block's points follow one another
+static void TestPoints(void) {
+    static bool used[SIDE * SIDE];
+    for (int z = 0; z < SIDE; z++) {
+        for (int x = 0; x < SIDE; x++) {
+            int n = PointNumber(x, z);
+            assert(n >= 0 && n < SIDE * SIDE && !used[n]);
+            used[n] = true;
+            if (x < CHUNK_SIZE && z < CHUNK_SIZE) assert(n / (BLOCK * BLOCK) == z / BLOCK * BLOCKS + x / BLOCK);
+            else assert(n >= CHUNK_SIZE * CHUNK_SIZE);
+        }
     }
 }
 
@@ -254,7 +269,7 @@ static void TestTogether(void) {
         ShapeChunk(&chunk, c->x, c->z, alone);
         assert(!memcmp(alone, shaped[i], sizeof alone));
         assert(chunk.low == c->low && chunk.high == c->high && chunk.propCount == c->propCount);
-        assert(!memcmp(chunk.lowest, c->lowest, sizeof chunk.lowest) && !memcmp(chunk.detailFrom, c->detailFrom, sizeof chunk.detailFrom));
+        assert(!memcmp(chunk.lowest, c->lowest, sizeof chunk.lowest) && !memcmp(chunk.highest, c->highest, sizeof chunk.highest) && !memcmp(chunk.detailFrom, c->detailFrom, sizeof chunk.detailFrom));
         for (int k = 0; k < c->propCount; k++) assert(chunk.props[k].kind == c->props[k].kind && Vector3Equals(chunk.props[k].position, c->props[k].position));
     }
 }
@@ -310,6 +325,7 @@ int main(void) {
     TestSeeds();
     TestVisibility();
     TestDetails();
+    TestPoints();
     TestStray();
     TestLoading();
     puts("terrain tests passed");
