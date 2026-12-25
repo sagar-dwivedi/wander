@@ -270,7 +270,7 @@ static void Live(Deer *d, Herd *herd, float seconds) {
     bool running = d->mood == FLEEING && (d->delay -= seconds) <= 0;
     d->head = Ease(d->head, d->mood == GRAZE ? 1 : d->mood == FLEEING ? 0.2f : 0, d->mood >= WATCH ? 8 : 2.5f, seconds);
     d->tail = Ease(d->tail, d->mood == FLEEING, 10, seconds);
-    d->run = Ease(d->run, running, 8, seconds);
+    d->run = Ease(d->run, running, running ? 8 : 3, seconds);
     d->gait = Ease(d->gait, d->mood == STROLL || running, 4, seconds);
 
     float side = remainderf(atan2f(threat.z - d->z, threat.x - d->x) - d->heading, 2 * PI); // which way the player is
@@ -280,7 +280,7 @@ static void Live(Deer *d, Herd *herd, float seconds) {
     d->alert = Ease(d->alert, d->mood == WATCH, 8, seconds);
     d->clock += seconds;
 
-    if (running) {
+    if (running || d->run > 0.05f) { // slows to a stop, rather than stopping dead
         TurnTo(d, Escape(d), 6, seconds);
         d->phase = fmodf(d->phase + seconds * 2.4f, 1);
         float speed = FLEE * d->run; // gathers itself for a moment

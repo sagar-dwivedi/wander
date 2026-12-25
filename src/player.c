@@ -113,7 +113,8 @@ static void Walk(Player *player, PlayerInput input, float seconds) {
         wanted = Vector2Scale(wanted, rise > 0 ? 1 / (1 + UPHILL_COST * rise) : 1 + DOWNHILL_GAIN * fminf(-rise, 1));
     }
 
-    float rate = !player->grounded || sliding ? LOOSE : Vector2Length(wanted) > 0 ? GRIP : BRAKE;
+    Vector2 before = player->velocity;
+    float rate = !player->grounded || sliding || input.jump ? LOOSE : Vector2Length(wanted) > 0 ? GRIP : BRAKE;
     player->velocity = Vector2Lerp(player->velocity, wanted, 1 - expf(-rate * seconds));
     if (sliding) { // the part of gravity that runs along the slope, seen from above
         float pull = GRAVITY * steepness / (1 + steepness * steepness);
@@ -121,7 +122,8 @@ static void Walk(Player *player, PlayerInput input, float seconds) {
     }
 
     Vector2 start = {camera->position.x, camera->position.z};
-    Shift(camera, player->velocity.x * seconds, player->velocity.y * seconds);
+    Vector2 step = Vector2Scale(Vector2Add(before, player->velocity), seconds / 2); // by the average speed: as far at any frame rate
+    Shift(camera, step.x, step.y);
 
     Vector2 push = PropsPush(camera->position.x, camera->position.z, BODY_RADIUS);
     Shift(camera, push.x, push.y);
@@ -129,7 +131,7 @@ static void Walk(Player *player, PlayerInput input, float seconds) {
     player->velocity = Vector2Subtract(player->velocity, Vector2Scale(out, fminf(Vector2DotProduct(player->velocity, out), 0)));
 
     if (player->grounded && input.jump && !sliding) {
-        player->riseSpeed = JUMP_SPEED;
+        player->riseSpeed = JUMP_SPEED + fmaxf(Vector2DotProduct(player->velocity, slope), 0); // on top of the climb, or a hill would swallow it
         player->grounded = false;
     }
     float footing = Footing(camera->position.x, camera->position.z);

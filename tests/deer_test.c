@@ -214,7 +214,16 @@ static void Chases(void) {
                 }
             }
             for (int k = 0; fled && k < h->count; k++, chased++) away += hypotf(h->deer[k].x - x, h->deer[k].z - z) > 45;
-            for (int frame = 0; frame < 1200; frame++) DeerUpdate((Vector3){x, 500, z}, 1 / 60.0f);
+            float speed[HERD_MOST] = {0};
+            for (int frame = 0; frame < 1200; frame++) {
+                Herd before = *h;
+                DeerUpdate((Vector3){x, 500, z}, 1 / 60.0f);
+                for (int k = 0; k < h->count; k++) {
+                    float now = hypotf(h->deer[k].x - before.deer[k].x, h->deer[k].z - before.deer[k].z) * 60;
+                    if (before.deer[k].mood == FLEEING && h->deer[k].mood != FLEEING) assert(now > speed[k] * 0.8f); // slows down, rather than stopping dead
+                    speed[k] = now;
+                }
+            }
             for (int k = 0; k < h->count; k++) assert(h->deer[k].mood != FLEEING && h->deer[k].tail < 0.01f);
         }
         shared[side].chased = chased, shared[side].away = away;

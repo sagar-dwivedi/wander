@@ -105,6 +105,44 @@ static void WalkingFeel(void) {
     assert(Feet(&p) < height - 0.5f);
 }
 
+// How far a running jump goes when the keys are let go at take-off
+static float JumpLength(Player p, float seconds) {
+    float x = p.camera.position.x;
+    p.velocity = (Vector2){RUN_SPEED, 0};
+    PlayerUpdate(&p, (PlayerInput){.jump = true}, seconds);
+    while (!p.grounded) PlayerUpdate(&p, (PlayerInput){0}, seconds);
+    return p.camera.position.x - x;
+}
+
+static void TestJumps(void) {
+    // As far at any frame rate
+    Player flat = StandWhere(0, 0.04f);
+    assert(fabsf(JumpLength(flat, 1 / 30.0f) - JumpLength(flat, 1 / 240.0f)) < 0.1f);
+
+    // Setting off covers the same ground too
+    float walked[2];
+    for (int fast = 0; fast < 2; fast++) {
+        Player p = flat;
+        int frames = fast ? 120 : 15;
+        for (int i = 0; i < frames; i++) PlayerUpdate(&p, (PlayerInput){.move = {1, 0, 0}, .fast = true}, 0.5f / frames);
+        walked[fast] = Vector2Distance((Vector2){p.camera.position.x, p.camera.position.z}, (Vector2){flat.camera.position.x, flat.camera.position.z});
+    }
+    assert(fabsf(walked[0] - walked[1]) < 0.05f);
+
+    // Running up a hill, a jump still gets well clear of it
+    Player p = StandWhere(0.5f, 0.8f);
+    Face(&p, Vector2Normalize(Slope(p.camera.position.x, p.camera.position.z)));
+    PlayerInput run = {.move = {1, 0, 0}, .fast = true};
+    Hold(&p, run, 0.3f);
+    run.jump = true;
+    float clear = 0;
+    PlayerUpdate(&p, run, 1 / 120.0f);
+    run.jump = false;
+    for (; !p.grounded; PlayerUpdate(&p, run, 1 / 120.0f)) clear = fmaxf(clear, Feet(&p) - Footing(p.camera.position.x, p.camera.position.z));
+    printf("jumping uphill clears the ground by %.2f\n", clear);
+    assert(clear > 1);
+}
+
 // Sprinting in straight lines across the world, the view never jolts
 static void NoJolts(void) {
     srand(3);
@@ -162,6 +200,7 @@ int main(void) {
     assert(fabsf(JumpHeight(1 / 30.0f) - expected) < 0.05f);
 
     WalkingFeel();
+    TestJumps();
     NoJolts();
 
     // A long run: feet stay on the ground, or float in deep water, up and down every hill
