@@ -5,6 +5,7 @@
 #include "../src/grass.c"
 #include "../src/land.c"
 #include "../src/noise.c"
+#include "../src/profile.c"
 #include "../src/props.c"
 #include "../src/shading.c"
 #include "../src/world.c"
@@ -313,6 +314,24 @@ static void TestLoading(void) {
     EndMode3D();
     EndDrawing();
     assert(drawn > 50 && drawn < nearbyCount / 2); // what's ahead, not what's behind
+
+    // The profiler sees the frame's time and triangles where they were spent
+    ProfileStart(NULL);
+    for (int i = 0; i < 4 * GPU_EVERY; i++) {
+        ProfileFrame();
+        BeginDrawing();
+        BeginMode3D(camera);
+        WorldDraw(eye);
+        ProfileStage(STAGE_TEXT);
+        EndMode3D();
+        if (i % GPU_EVERY == 1) WaitTime(0.002);
+        ProfileStage(STAGE_WAIT);
+        EndDrawing();
+    }
+    Frame usual = Usual(0, newest - BEHIND);
+    assert(usual.cpu[STAGE_LAND] > 0 && usual.cpu[STAGE_SOUND] == 0 && usual.cpu[STAGE_TEXT] < 2 && usual.length > 2);
+    assert(usual.triangles[STAGE_LAND] > 10 && usual.triangles[STAGE_LAND] < 1000 && usual.triangles[STAGE_SOUND] == 0);
+    ProfileStop();
 
     WorldUnload();
     CloseWindow();

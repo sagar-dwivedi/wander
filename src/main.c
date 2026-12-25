@@ -2,8 +2,10 @@
 #include "land.h"
 #include "minimap.h"
 #include "player.h"
+#include "profile.h"
 #include "rain.h"
 #include "raylib.h"
+#include "raymath.h"
 #include "rlgl.h"
 #include "shading.h"
 #include "sound.h"
@@ -60,7 +62,16 @@ static void ShowLoading(float done) {
     EndDrawing();
 }
 
-int main(void) {
+// Everything needed to come back to this very view
+static const char *Describe(const Player *player, Camera3D view, float hour, Weather weather, int drawn) {
+    Vector3 at = view.position, ahead = Vector3Subtract(view.target, at);
+    return TextFormat("x %.1f  y %.1f  z %.1f  heading %.0f  look %.0f  hour %.2f  rain %.2f  cloud %.2f  %s  %d chunks", at.x, at.y, at.z,
+                      atan2f(ahead.z, ahead.x) * RAD2DEG, atan2f(ahead.y, hypotf(ahead.x, ahead.z)) * RAD2DEG, hour, weather.rain, weather.cloud,
+                      player->flying ? "flying" : player->grounded ? "walking" : "falling", drawn);
+}
+
+// Given a folder, writes down there what happens during the game: see profile.h
+int main(int count, char **arguments) {
 #ifdef NDEBUG
     SetTraceLogLevel(LOG_WARNING); // the released game only reports problems
 #endif
@@ -86,7 +97,9 @@ int main(void) {
     int held = -1;     // a weather kind chosen with V, or -1 to let it change by itself
     Weather weather = WeatherOf(WEATHER_CLEAR);
 
+    if (count > 1) ProfileStart(arguments[1]);
     while (!WindowShouldClose()) { // Esc quits
+        ProfileFrame();
         if (IsKeyPressed(KEY_F3)) showStats = !showStats;
         if (IsKeyPressed(KEY_B)) headBob = !headBob;
         if (IsKeyPressed(KEY_M)) SetMasterVolume((muted = !muted) ? 0 : 1);
@@ -105,19 +118,26 @@ int main(void) {
         ground.wet *= 1 - SnowShare(player.camera.position.y); // snow doesn't soak it
         ShadingSetWeather(ground);
         ShadingSetHour(hour);
+        ProfileStage(STAGE_SOUND);
         SoundUpdate(&player, GetFrameTime(), DaylightAt(hour).sun.y, weather);
         Camera3D view = headBob ? PlayerView(&player) : player.camera;
         Vector3 eye = view.position;
+        ProfileStage(STAGE_BUILD);
         TerrainUpdate(eye);
+        ProfileStage(STAGE_ANIMALS);
         DeerUpdate(eye, seconds);
+        ProfileStage(STAGE_SOUND);
         SoundAnimals(DeerListen(), &view);
 
         BeginDrawing();
         ClearBackground(BLACK);
         BeginMode3D(view);
         int drawn = WorldDraw(eye);
+        ProfileStage(STAGE_RAIN);
         RainDraw(eye, weather, seconds);
         EndMode3D();
+        ProfileStage(STAGE_TEXT);
+        ProfileState(Describe(&player, view, hour, weather, drawn));
         const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, Tab map, P mark, M mute, Esc quit"
                                          : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, Tab map, P mark, B head bob, M mute, Esc quit";
         DrawText(help, 11, 11, 20, BLACK); // dark edge, readable by day and by night
@@ -135,9 +155,12 @@ int main(void) {
             DrawFPS(10, 60);
         }
         if (fade > 0) DrawLoading(1, fade), fade -= seconds / FADE_SECONDS;
+        if (ProfileReport(IsKeyPressed(KEY_R))) DrawText("Report saved", 10, GetScreenHeight() - 30, 20, RAYWHITE);
+        ProfileStage(STAGE_WAIT);
         EndDrawing();
     }
 
+    ProfileStop();
     SoundUnload();
     RainUnload();
     MinimapUnload();

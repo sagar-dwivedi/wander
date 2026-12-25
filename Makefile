@@ -16,12 +16,12 @@ endif
 
 .DEFAULT_GOAL := all
 .DELETE_ON_ERROR:
-.PHONY: all run debug test $(TESTS:%=check-%) install sounds clean help
+.PHONY: all run debug test $(TESTS:%=check-%) install sounds profile profile-keep clean help
 
 all: build/wander ## build the game (the default)
 
-run: build/wander ## build and play
-	./build/wander
+run: build/wander ## build and play, writing down what happens in build/play; R in the game saves pictures there
+	./build/wander build/play
 
 debug: build/wander-debug ## build a slower game that reports memory bugs
 
@@ -65,7 +65,7 @@ build/%-test: tests/%_test.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CHECKED) $(NOTE) $< -o $@ $(LDLIBS)
 
-build/sound-demo: tools/sound_demo.c Makefile
+build/%: tools/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -O2 $(NOTE) $< -o $@ $(LDLIBS)
 
@@ -89,11 +89,17 @@ install: build/wander-app ## put Wander.app in your Applications folder
 
 # --- Other ------------------------------------------------------------------
 
-sounds: build/sound-demo ## write each sound in turn to build/sounds.wav, to listen to without playing
-	./build/sound-demo
+sounds: build/sound_demo ## write each sound in turn to build/sounds.wav, to listen to without playing
+	./build/sound_demo
+
+profile: build/profile ## measure where frame time goes, and what changed since the last profile-keep
+	./build/profile
+
+profile-keep: build/profile ## measure, and save the result for "make profile" to compare with
+	./build/profile keep
 
 clean: ## delete everything built
 	rm -rf build
 
 help: ## show this list
-	@sed -nE 's/^([a-z]+):.*## (.*)/make \1	\2/p' Makefile | expand -t 16
+	@sed -nE 's/^([a-z-]+):.*## (.*)/make \1	\2/p' Makefile | expand -t 16
