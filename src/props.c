@@ -8,6 +8,7 @@
 #include <stddef.h>
 
 #define LOG_RADIUS 0.065f // all shapes are for a size of 1
+#define ROCK_SIDES 7
 #define ROCK_SHOULDER 0.7f  // rocks slope gently inside this radius, steeply outside it
 #define ROCK_SHOULDER_HEIGHT 0.5f
 #define ROCK_HEIGHT 0.75f
@@ -71,6 +72,8 @@ bool PropInCell(int cellX, int cellZ, Prop *prop) {
         if (chance > treeChance + 0.02f) { // on grass, more bushes than rocks
             prop->kind = PROP_BUSH;
             prop->size = 0.6f + 0.8f * size;
+            prop->turn = atan2f(slopeZ, slopeX); // faces uphill and leans with the ground, so no side hangs in the air
+            prop->tilt = hypotf(slopeX, slopeZ) * prop->width;
             return true;
         }
     } else if (chance > 0.1f) {
@@ -123,7 +126,9 @@ float PropsTop(float x, float z, PropKind *kind) {
                 if (fabsf(along) < p.size / 2 && fabsf(across) < r)
                     here = p.position.y + along * p.tilt + r * 0.7f + sqrtf(r * r - across * across);
             } else if (p.kind == PROP_ROCK) {
-                float d = hypotf(dx, dz) / (p.size * p.width);
+                // Flat sides are nearer the middle than the corners are, so feet follow the sides rather than a circle
+                float side = 2 * PI / ROCK_SIDES, off = remainderf(atan2f(dz, dx) - p.turn - side / 2, side);
+                float d = hypotf(dx, dz) / (p.size * p.width) * cosf(off) / cosf(side / 2);
                 if (d >= 1) continue;
                 float h = d < ROCK_SHOULDER ? Lerp(ROCK_HEIGHT, ROCK_SHOULDER_HEIGHT, d / ROCK_SHOULDER)
                                             : Lerp(ROCK_SHOULDER_HEIGHT, 0, (d - ROCK_SHOULDER) / (1 - ROCK_SHOULDER));
@@ -323,7 +328,7 @@ static int BuildSimple(MeshVertex *v, PropKind kind) {
         case PROP_DEAD: return AddLimb(v, 3, (Vector3){0, 0, 0}, (Vector3){0, 0.85f, 0}, 0.038f, 0.006f, DEADWOOD);
         case PROP_LOG: return AddLimb(v, 4, (Vector3){-0.5f, LOG_RADIUS, 0}, (Vector3){0.5f, LOG_RADIUS, 0}, LOG_RADIUS, LOG_RADIUS, BARK);
         case PROP_ROCK: {
-            int n = AddBand(v, 5, 0.9f, -1, 1, 0, STONE);
+            int n = AddBand(v, 5, 0.9f, -2, 1, 0, STONE);
             return n + AddBand(v + n, 5, 1, 0, 0, ROCK_HEIGHT, STONE);
         }
         default: {
@@ -344,9 +349,9 @@ static int BuildPine(MeshVertex *v) {
 
 // PropsGround uses this same outline
 static int BuildRock(MeshVertex *v) {
-    int n = AddBand(v, 7, 0.9f, -1, 1, 0, STONE); // reaches down so slopes don't leave a gap
-    n += AddBand(v + n, 7, 1, 0, ROCK_SHOULDER, ROCK_SHOULDER_HEIGHT, STONE);
-    n += AddBand(v + n, 7, ROCK_SHOULDER, ROCK_SHOULDER_HEIGHT, 0, ROCK_HEIGHT, STONE);
+    int n = AddBand(v, ROCK_SIDES, 0.9f, -2, 1, 0, STONE); // reaches down so slopes don't leave a gap
+    n += AddBand(v + n, ROCK_SIDES, 1, 0, ROCK_SHOULDER, ROCK_SHOULDER_HEIGHT, STONE);
+    n += AddBand(v + n, ROCK_SIDES, ROCK_SHOULDER, ROCK_SHOULDER_HEIGHT, 0, ROCK_HEIGHT, STONE);
     return n;
 }
 
