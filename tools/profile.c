@@ -6,6 +6,7 @@
 #include "../src/land.c"
 #include "../src/minimap.c"
 #include "../src/noise.c"
+#include "../src/player.h"
 #include "../src/profile.c"
 #include "../src/props.c"
 #include "../src/shading.c"
@@ -117,7 +118,7 @@ int main(int argc, char **argv) {
     SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_WINDOW_HIDDEN | FLAG_WINDOW_HIGHDPI); // no waiting for the screen
     InitWindow(1280, 720, "Wander profile");
-    rlSetClipPlanes(0.3, VIEW_DISTANCE);
+    rlSetClipPlanes(NEAR_DISTANCE, VIEW_DISTANCE);
     SetRandomSeed(1);
     LandSeed(1);
     TextLoad();

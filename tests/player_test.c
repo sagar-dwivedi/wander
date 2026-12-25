@@ -129,7 +129,26 @@ static void NoJolts(void) {
     assert(falls > 0 && worst < 0.75f); // some runs went over a drop; the view never jolts
 }
 
+// The nearest part of the view stays inside the body, even swaying at a run, so it can't cut into a trunk
+static void TestViewInsideBody(void) {
+    for (int i = 0; i < 20000; i++) {
+        float yaw = i * 0.7f, pitch = sinf(i * 0.13f) * 1.5f, distance = NEAR_DISTANCE;
+        Player p = {.camera = {.target = {cosf(yaw) * cosf(pitch), sinf(pitch), sinf(yaw) * cosf(pitch)}, .up = {0, 1, 0}, .fovy = 60},
+                    .velocity = {i % 2 ? RUN_SPEED : 0, 0}, .swing = i % 2 ? 1.5f : 0, .stride = i % 7 / 7.0f, .steps = i % 3};
+        Camera3D view = PlayerView(&p);
+        Vector3 ahead = Vector3Normalize(Vector3Subtract(view.target, view.position));
+        Vector3 right = Vector3Normalize(Vector3CrossProduct(ahead, view.up)), up = Vector3CrossProduct(right, ahead);
+        float high = distance * tanf(view.fovy * DEG2RAD / 2), wide = high * 16 / 9;
+        for (int corner = 0; corner < 4; corner++) {
+            Vector3 at = Vector3Add(view.position, Vector3Scale(ahead, distance));
+            at = Vector3Add(at, Vector3Add(Vector3Scale(right, corner & 1 ? wide : -wide), Vector3Scale(up, corner & 2 ? high : -high)));
+            assert(hypotf(at.x, at.z) < BODY_RADIUS);
+        }
+    }
+}
+
 int main(void) {
+    TestViewInsideBody();
     for (int seed = 0; seed < 20; seed++) {
         LandSeed(seed);
         Player p = PlayerSpawn();

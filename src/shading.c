@@ -93,8 +93,10 @@ static const char *skyVertexShader =
     "out vec3 ray;\n"
     "void main() {\n" // one triangle that covers the screen, at the furthest depth
     "    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);\n"
-    "    vec4 far = inverse(mvp) * vec4(p, 1.0, 1.0);\n"
-    "    ray = far.xyz / far.w;\n"
+    // The view's sides are at right angles, so there's no need for the inverse, which is too rough: the stars would jitter
+    "    mat4 rows = transpose(mvp);\n"
+    "    vec3 right = rows[0].xyz, up = rows[1].xyz;\n"
+    "    ray = right * p.x / dot(right, right) + up * p.y / dot(up, up) + rows[3].xyz;\n"
     "    gl_Position = vec4(p, 1.0, 1.0);\n"
     "}\n";
 

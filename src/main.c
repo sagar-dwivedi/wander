@@ -98,7 +98,7 @@ int main(int count, char **arguments) {
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
     InitWindow(1280, 720, "Wander");
     DisableCursor(); // capture the mouse for looking around
-    rlSetClipPlanes(0.3, VIEW_DISTANCE); // near enough not to cut into steep hillsides
+    rlSetClipPlanes(NEAR_DISTANCE, VIEW_DISTANCE);
 
     const unsigned int seed = 1; // change this number for a different world
     LandSeed(seed);

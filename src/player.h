@@ -3,6 +3,10 @@
 
 #include "raylib.h"
 
+// Nothing nearer than this is drawn. The corners of the view reach nearly twice as far, and
+// must stay within the player's body, or they'd cut holes in trunks and steep hillsides.
+#define NEAR_DISTANCE 0.18
+
 typedef struct {
     Camera3D camera;
     float riseSpeed; // units per second; negative when falling
