@@ -6,6 +6,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 #include "shading.h"
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -275,7 +276,9 @@ static float Stray(const Vertex *vertices, int step) {
     return most;
 }
 
-static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
+// Works out everything about a chunk. Runs on any thread: it reads only what is fixed once
+// loading starts (the seed, the noise pattern and the levels of detail), and writes only to its own chunk.
+static void ShapeChunk(Chunk *chunk, int chunkX, int chunkZ, Vertex vertices[SIDE * SIDE]) {
     int originX = chunkX * CHUNK_SIZE, originZ = chunkZ * CHUNK_SIZE;
 
     // One extra height on every side, so slopes match across chunk edges
@@ -288,7 +291,6 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
     unsigned char canopy[SIDE * SIDE];
     PropsCanopy(chunkX, chunkZ, canopy);
 
-    Vertex vertices[SIDE * SIDE];
     float low = INFINITY, high = 0;
     for (int z = 0; z < SIDE; z++) {
         for (int x = 0; x < SIDE; x++) {
@@ -318,11 +320,16 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
     for (int z = 0; z < cells; z++)
         for (int x = 0; x < cells; x++)
             if (PropInCell(chunkX * cells + x, chunkZ * cells + z, &chunk->props[chunk->propCount])) chunk->propCount++;
+}
+
+// Hands a shaped chunk to the graphics chip, which only the main thread may do
+static void UploadChunk(Chunk *chunk, const Vertex vertices[SIDE * SIDE]) {
+    const int bytes = SIDE * SIDE * (int)sizeof(Vertex);
     if (chunk->vao) {
-        rlUpdateVertexBuffer(chunk->vbo, vertices, sizeof vertices, 0);
+        rlUpdateVertexBuffer(chunk->vbo, vertices, bytes, 0);
         return;
     }
-    chunk->vbo = rlLoadVertexBuffer(vertices, sizeof vertices, true);
+    chunk->vbo = rlLoadVertexBuffer(vertices, bytes, true);
     chunk->vao = rlLoadVertexArray();
     rlEnableVertexArray(chunk->vao);
     SetVertexLayout(chunk->vbo, 0, 0);
@@ -387,16 +394,31 @@ static int CompareOffsets(const void *a, const void *b) {
     return (p->x * p->x + p->z * p->z) - (q->x * q->x + q->z * q->z);
 }
 
-// Builds missing land around the eye, nearest first, until time runs out.
-// Returns how many of the nearby chunks are ready, counting from the nearest.
-static int BuildNearby(Vector3 eye, double seconds) {
+#define BATCH 64 // most chunks shaped at once while loading
+static struct { Chunk *chunk; int x, z; } jobs[BATCH];
+static Vertex shaped[BATCH][SIDE * SIDE];
+
+static void ShapeJob(void *unused, size_t i) {
+    (void)unused;
+    ShapeChunk(jobs[i].chunk, jobs[i].x, jobs[i].z, shaped[i]);
+}
+
+// Builds missing land around the eye, nearest first, until time runs out. Shapes up to "together"
+// chunks at once, on as many cores. Returns how many of the nearby chunks are ready, counting from the nearest.
+static int BuildNearby(Vector3 eye, double seconds, int together) {
     double start = GetTime();
-    int eyeX = (int)floorf(eye.x / CHUNK_SIZE), eyeZ = (int)floorf(eye.z / CHUNK_SIZE);
+    int eyeX = (int)floorf(eye.x / CHUNK_SIZE), eyeZ = (int)floorf(eye.z / CHUNK_SIZE), count = 0;
     for (int i = 0; i < nearbyCount; i++) {
         int x = eyeX + nearby[i].x, z = eyeZ + nearby[i].z;
         Chunk *chunk = &chunks[z & (GRID - 1)][x & (GRID - 1)];
-        if (chunk->vao && chunk->x == x && chunk->z == z) continue;
-        BuildChunk(chunk, x, z);
+        if (!chunk->vao || chunk->x != x || chunk->z != z) {
+            jobs[count].chunk = chunk, jobs[count].x = x, jobs[count].z = z;
+            count++;
+        }
+        if (count == 0 || (count < together && i < nearbyCount - 1)) continue;
+        dispatch_apply_f(count, DISPATCH_APPLY_AUTO, NULL, ShapeJob); // waits for them all
+        for (int k = 0; k < count; k++) UploadChunk(jobs[k].chunk, shaped[k]);
+        count = 0;
         if (GetTime() - start > seconds) return i + 1;
     }
     return nearbyCount;
@@ -420,14 +442,14 @@ void TerrainLoad(Vector3 eye, void (*progress)(float done)) {
 
     int ready;
     do {
-        ready = BuildNearby(eye, progress ? LOAD_SECONDS : INFINITY);
+        ready = BuildNearby(eye, progress ? LOAD_SECONDS : INFINITY, BATCH);
         if (progress) progress((float)ready / nearbyCount);
     } while (ready < nearbyCount);
     TraceLog(LOG_INFO, "TERRAIN: %d chunks built in %.0f ms", nearbyCount, (GetTime() - start) * 1000);
 }
 
-// ponytail: builds on the main thread, at about 0.6 ms a chunk. Move to threads if chunks get much slower.
-void TerrainUpdate(Vector3 eye) { BuildNearby(eye, BUILD_SECONDS); }
+// ponytail: one chunk at a time, about 0.6 ms each. Raise "together" if chunks get much slower.
+void TerrainUpdate(Vector3 eye) { BuildNearby(eye, BUILD_SECONDS, 1); }
 
 static void SendRipples(Vector3 eye) {
     Vector4 rings[RIPPLES];

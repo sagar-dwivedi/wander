@@ -11,6 +11,7 @@
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
+#include <string.h>
 
 static float Random(int limit) { return (float)GetRandomValue(-limit, limit); }
 
@@ -216,7 +217,7 @@ static void TestWaterInView(void) {
     for (int view = 0; view < 60; view++) {
         int place = view / 6;
         float x = place * 1800.0f, z = place * -1000.0f, angle = view % 6 * PI / 3;
-        if (view % 6 == 0) BuildNearby((Vector3){x, 0, z}, INFINITY);
+        if (view % 6 == 0) BuildNearby((Vector3){x, 0, z}, INFINITY, BATCH);
         Vector3 eye = {x, LandHeight(x, z) + (view % 12 < 6 ? 1.8f : 40), z}, target = {x + cosf(angle), eye.y, z + sinf(angle)};
         Matrix look = MatrixLookAt(eye, target, (Vector3){0, 1, 0});
         look.m12 = look.m13 = look.m14 = 0;
@@ -239,6 +240,25 @@ static void TestWaterInView(void) {
     assert(shown > 5 && passed > 5);
 }
 
+// Shaping many chunks at once gives the same as one at a time
+static void TestTogether(void) {
+    static Vertex alone[SIDE * SIDE];
+    static Chunk chunk;
+    for (int i = 0; i < BATCH; i++) {
+        jobs[i].chunk = &chunks[i / GRID][i % GRID];
+        jobs[i].x = jobs[i].chunk->x, jobs[i].z = jobs[i].chunk->z;
+    }
+    dispatch_apply_f(BATCH, DISPATCH_APPLY_AUTO, NULL, ShapeJob);
+    for (int i = 0; i < BATCH; i++) {
+        const Chunk *c = jobs[i].chunk;
+        ShapeChunk(&chunk, c->x, c->z, alone);
+        assert(!memcmp(alone, shaped[i], sizeof alone));
+        assert(chunk.low == c->low && chunk.high == c->high && chunk.propCount == c->propCount);
+        assert(!memcmp(chunk.lowest, c->lowest, sizeof chunk.lowest) && !memcmp(chunk.detailFrom, c->detailFrom, sizeof chunk.detailFrom));
+        for (int k = 0; k < c->propCount; k++) assert(chunk.props[k].kind == c->props[k].kind && Vector3Equals(chunk.props[k].position, c->props[k].position));
+    }
+}
+
 static float loaded = -1;
 static void Progress(float done) {
     assert(done >= loaded && done <= 1);
@@ -256,8 +276,9 @@ static void TestLoading(void) {
     WorldLoad(eye, Progress);
     assert(loaded == 1);
     assert(CountMissing(eye, false) == 0);
+    TestTogether();
     TestWaterInView();
-    BuildNearby(eye, INFINITY);
+    BuildNearby(eye, INFINITY, BATCH);
 
     // Fly across the origin, one chunk at a time
     for (int step = 0; step < 2 * GRID; step++) {
