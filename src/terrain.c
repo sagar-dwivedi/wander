@@ -14,7 +14,7 @@
 #define GRID 32 // slots per side; must be a power of two
 #define BUILD_SECONDS 0.001 // most time spent building land per frame
 #define LOAD_SECONDS 0.025 // of building between updates of the loading screen
-#define INDEX_COUNT (CHUNK_SIZE * CHUNK_SIZE * 6)
+#define INDEX_ROOM (2 * CHUNK_SIZE * CHUNK_SIZE * 6) // the coarser levels together need less than the finest
 #define GL_SHORT 0x1402 // rlgl has no name for this one
 
 // 8 bytes. The vertex shader works out x and z from the vertex number.
@@ -26,10 +26,18 @@ typedef struct {
     unsigned char unused;           // keeps each vertex 8 bytes; odd sizes draw slowly
 } Vertex;
 
+// Far land is drawn with fewer triangles: one vertex in every "step", no nearer than "from".
+// Grass and shadows end before the first of these, so they always lie on the full shape.
+static struct { int step; float from; int first, count; } details[] = {
+    {.step = 1, .from = 0}, {.step = 2, .from = 130}, {.step = 4, .from = 280}, {.step = 8, .from = 560}};
+#define DETAILS ((int)(sizeof details / sizeof *details))
+#define MOST_STRAY 0.002f // rough land keeps its detail until it moves less than this share of its distance: 2.5 pixels of 1440
+
 typedef struct {
     unsigned int vao, vbo; // 0 until the slot is first used
     int x, z;              // which chunk is in this slot, counted in chunks
     float low, high;
+    float detailFrom[DETAILS]; // how far away each level of detail will do
     Prop props[PROPS_PER_CHUNK];
     int propCount;
 } Chunk;
@@ -243,6 +251,27 @@ static void SetVertexLayout(unsigned int vbo, int first, int divisor) {
     }
 }
 
+// The furthest the land moves when only one vertex in every "step" is used
+static float Stray(const Vertex *vertices, int step) {
+    // Water hides what lies deeper than this, but the shoreline must not move
+#define HEIGHT(x, z) fmaxf(vertices[(z) * SIDE + (x)].height / (float)HEIGHT_STEPS, -1)
+    float most = 0;
+    for (int z = 0; z < CHUNK_SIZE; z += step) {
+        for (int x = 0; x < CHUNK_SIZE; x += step) {
+            float a = HEIGHT(x, z), b = HEIGHT(x + step, z), c = HEIGHT(x, z + step), d = HEIGHT(x + step, z + step);
+            for (int dz = 0; dz <= step; dz++) {
+                for (int dx = 0; dx <= step; dx++) {
+                    float u = (float)dx / step, v = (float)dz / step;
+                    float drawn = u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
+                    most = fmaxf(most, fabsf(HEIGHT(x + dx, z + dz) - drawn));
+                }
+            }
+        }
+    }
+#undef HEIGHT
+    return most;
+}
+
 static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
     int originX = chunkX * CHUNK_SIZE, originZ = chunkZ * CHUNK_SIZE;
 
@@ -274,6 +303,7 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
     chunk->z = chunkZ;
     chunk->low = low;
     chunk->high = high;
+    for (int i = 0; i < DETAILS; i++) chunk->detailFrom[i] = fmaxf(details[i].from, Stray(vertices, details[i].step) / MOST_STRAY);
     chunk->propCount = 0;
     int cells = CHUNK_SIZE / PROP_CELL;
     for (int z = 0; z < cells; z++)
@@ -291,17 +321,56 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
     rlDisableVertexArray();
 }
 
-static unsigned int LoadIndices(void) {
-    unsigned short indices[INDEX_COUNT], *index = indices;
-    for (int z = 0; z < CHUNK_SIZE; z++) {
-        for (int x = 0; x < CHUNK_SIZE; x++) {
-            int a = z * SIDE + x, b = a + SIDE; // a is this row, b the next
-            *index++ = a;     *index++ = b; *index++ = a + 1;
-            *index++ = a + 1; *index++ = b; *index++ = b + 1;
+static unsigned short *AddTriangle(unsigned short *out, int a, int b, int c) {
+    *out++ = (unsigned short)a, *out++ = (unsigned short)b, *out++ = (unsigned short)c;
+    return out;
+}
+
+// The vertex "along" one side of a chunk and "in" from it
+static int RimVertex(int side, int along, int in) {
+    int x = side < 2 ? along : side == 2 ? in : CHUNK_SIZE - in;
+    int z = side >= 2 ? along : side == 0 ? in : CHUNK_SIZE - in;
+    return z * SIDE + x;
+}
+
+// The nearest coarse vertex to a fine one, off the edge of the chunk
+static int Coarse(int along, int step) {
+    int nearest = (along + step / 2) / step * step;
+    return nearest < step ? step : nearest > CHUNK_SIZE - step ? CHUNK_SIZE - step : nearest;
+}
+
+// Triangles for every level of detail, one after another. All levels keep every vertex along
+// the edge of the chunk, so neighbours at different levels meet without a gap.
+static int BuildIndices(unsigned short *indices) {
+    unsigned short *out = indices;
+    for (int i = 0; i < DETAILS; i++) {
+        int step = details[i].step, rim = step > 1 ? step : 0;
+        details[i].first = (int)(out - indices);
+        for (int z = rim; z < CHUNK_SIZE - rim; z += step) {
+            for (int x = rim; x < CHUNK_SIZE - rim; x += step) {
+                int a = z * SIDE + x, b = a + step * SIDE; // a is this row, b the next
+                out = AddTriangle(out, a, b, a + step);
+                out = AddTriangle(out, a + step, b, b + step);
+            }
         }
+        for (int side = 0; rim && side < 4; side++) { // from the fine edge to the coarse middle
+            bool flip = side == 0 || side == 3; // so that all face up
+            for (int along = 0; along < CHUNK_SIZE; along++) {
+                int from = RimVertex(side, along + flip, 0), to = RimVertex(side, along + !flip, 0);
+                int inFrom = RimVertex(side, Coarse(along + flip, step), step), inTo = RimVertex(side, Coarse(along + !flip, step), step);
+                out = AddTriangle(out, from, to, inFrom);
+                if (inFrom != inTo) out = AddTriangle(out, to, inTo, inFrom);
+            }
+        }
+        details[i].count = (int)(out - indices) - details[i].first;
     }
+    return (int)(out - indices);
+}
+
+static unsigned int LoadIndices(void) {
+    unsigned short indices[INDEX_ROOM];
     // Loaded as a plain buffer because an index buffer can't be bound without a VAO
-    return rlLoadVertexBuffer(indices, sizeof indices, false);
+    return rlLoadVertexBuffer(indices, BuildIndices(indices) * (int)sizeof *indices, false);
 }
 
 static int CompareOffsets(const void *a, const void *b) {
@@ -348,7 +417,7 @@ void TerrainLoad(Vector3 eye, void (*progress)(float done)) {
     TraceLog(LOG_INFO, "TERRAIN: %d chunks built in %.0f ms", nearbyCount, (GetTime() - start) * 1000);
 }
 
-// ponytail: builds on the main thread, at about 0.5 ms a chunk. Move to threads if chunks get much slower.
+// ponytail: builds on the main thread, at about 0.6 ms a chunk. Move to threads if chunks get much slower.
 void TerrainUpdate(Vector3 eye) { BuildNearby(eye, BUILD_SECONDS); }
 
 static void SendRipples(Vector3 eye) {
@@ -360,6 +429,9 @@ static void SendRipples(Vector3 eye) {
     rlEnableShader(landShader.shader.id);
     rlSetUniform(landRipples, rings, RL_SHADER_UNIFORM_VEC4, RIPPLES);
 }
+
+// Distance from 0 to the nearest part of [start, start + length]
+static float Gap(float start, float length) { return fmaxf(fmaxf(start, -start - length), 0); }
 
 // Uses rlgl rather than DrawMesh, which re-sends the shader, material and
 // matrices for every mesh. Here they are set once, then each chunk only needs its origin.
@@ -384,14 +456,14 @@ int TerrainDraw(Matrix mvp, Vector3 eye, bool shadow) {
         if (!FrustumSeesBox(&view, box)) continue;
         rlSetUniform(originLoc, &origin, RL_SHADER_UNIFORM_VEC3, 1);
         rlEnableVertexArray(chunk->vao);
-        rlDrawVertexArrayElements(0, INDEX_COUNT, 0);
+        float distance = Vector3Length((Vector3){Gap(box.min.x, CHUNK_SIZE), Gap(box.min.y, chunk->high - chunk->low), Gap(box.min.z, CHUNK_SIZE)});
+        int level = DETAILS - 1;
+        while (distance < chunk->detailFrom[level]) level--;
+        rlDrawVertexArrayElements(details[level].first, details[level].count, 0);
         drawn++;
     }
     return drawn;
 }
-
-// Distance from 0 to the nearest part of [start, start + length]
-static float Gap(float start, float length) { return fmaxf(fmaxf(start, -start - length), 0); }
 
 void TerrainDrawGrass(Matrix mvp, Vector3 eye) {
     Frustum view = FrustumFromMatrix(mvp);

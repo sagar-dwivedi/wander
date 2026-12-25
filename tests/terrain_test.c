@@ -121,6 +121,43 @@ static void TestVisibility(void) {
     assert(onScreen > 1000 && hidden > 1000); // both cases were really tested
 }
 
+// At every level of detail the triangles face up, cover the chunk exactly once, and use every
+// vertex along its edge, so there are no holes or gaps between neighbours
+static void TestDetails(void) {
+    static unsigned short indices[INDEX_ROOM];
+    int total = BuildIndices(indices);
+    assert(total <= INDEX_ROOM);
+    for (int level = 0; level < DETAILS; level++) {
+        int covered = 0, edges = 0;
+        for (int i = details[level].first; i < details[level].first + details[level].count; i += 3) {
+            int x[3], z[3];
+            for (int k = 0; k < 3; k++) x[k] = indices[i + k] % SIDE, z[k] = indices[i + k] / SIDE;
+            int area = (z[1] - z[0]) * (x[2] - x[0]) - (x[1] - x[0]) * (z[2] - z[0]); // twice the triangle's
+            assert(area > 0);
+            covered += area;
+            for (int k = 0; k < 3; k++) {
+                int n = (k + 1) % 3;
+                bool onEdge = (x[k] == x[n] && x[k] % CHUNK_SIZE == 0) || (z[k] == z[n] && z[k] % CHUNK_SIZE == 0);
+                if (onEdge) assert(abs(x[k] - x[n]) + abs(z[k] - z[n]) == 1), edges++;
+            }
+        }
+        assert(covered == 2 * CHUNK_SIZE * CHUNK_SIZE && edges == 4 * CHUNK_SIZE);
+        assert(level == 0 || details[level].count < details[level - 1].count / 2 + 1);
+    }
+}
+
+// Rough land strays when simplified, even slopes and the bottom of lakes don't
+static void TestStray(void) {
+    static Vertex v[SIDE * SIDE];
+    for (int i = 0; i < SIDE * SIDE; i++) v[i].height = (short)(i % SIDE * 64 + i / SIDE * 32); // rises 1 and 0.5 per unit
+    for (int i = 0; i < DETAILS; i++) assert(Stray(v, details[i].step) < 0.001f);
+    v[6 * SIDE + 5].height += 3 * HEIGHT_STEPS; // a bump that every coarser level misses
+    assert(Stray(v, 1) == 0);
+    for (int i = 1; i < DETAILS; i++) assert(fabsf(Stray(v, details[i].step) - 3) < 0.001f);
+    for (int i = 0; i < SIDE * SIDE; i++) v[i].height = (short)(-5 * HEIGHT_STEPS - i % 7 * 64);
+    assert(Stray(v, 8) == 0);
+}
+
 // Counts missing chunks around the eye, and checks that loaded ones hold the right land
 static int CountMissing(Vector3 eye, bool nearestFirst) {
     int missing = 0, closestMissing = INT_MAX, furthestLoaded = 0;
@@ -202,6 +239,8 @@ int main(void) {
     TestRivers();
     TestSeeds();
     TestVisibility();
+    TestDetails();
+    TestStray();
     TestLoading();
     puts("terrain tests passed");
     return 0;
