@@ -8,6 +8,9 @@
 #include "../src/terrain.c"
 #include <assert.h>
 #include <stdio.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static Deer *Subject(Herd **herd) { // the first of the herd nearest the start, alone in mind
     Herd *best = NULL;
@@ -67,9 +70,19 @@ static void Reactions(void) {
     for (int frame = 0; frame < 1800; frame++) DeerUpdate((Vector3){stood.x, 500, stood.z}, 1 / 60.0f);
     assert(DeerListen().hoofLoud == 0);
 
-    // Chased from every side, nearly all get well away, on open ground, then settle
-    int chased = 0, away = 0;
-    for (int side = 0; side < 8; side++) {
+}
+
+// Chased from every side, nearly all get well away, on open ground, then settle.
+// Each side starts afresh, so each has a process of its own: one after another takes a minute.
+static void Chases(void) {
+    enum { SIDES = 8 };
+    struct { int chased, away; } *shared = mmap(NULL, SIDES * sizeof *shared, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    assert(shared != MAP_FAILED);
+    for (int side = 0; side < SIDES; side++) {
+        pid_t child = fork();
+        assert(child >= 0);
+        if (child > 0) continue;
+        int chased = 0, away = 0;
         Fresh();
         for (int i = 0; i < HERDS; i++) {
             Herd *h = &herds[i];
@@ -85,7 +98,15 @@ static void Reactions(void) {
             for (int frame = 0; frame < 1200; frame++) DeerUpdate((Vector3){x, 500, z}, 1 / 60.0f);
             for (int k = 0; k < h->count; k++) assert(h->deer[k].mood != FLEEING && h->deer[k].tail < 0.01f);
         }
+        shared[side].chased = chased, shared[side].away = away;
+        _exit(0);
     }
+    int chased = 0, away = 0;
+    for (int side = 0; side < SIDES; side++) {
+        int status;
+        assert(wait(&status) > 0 && status == 0); // a failed check in a child fails here too
+    }
+    for (int side = 0; side < SIDES; side++) chased += shared[side].chased, away += shared[side].away;
     printf("chased %d times, got well away %d\n", chased, away);
     assert(chased > 50 && away > chased * 9 / 10);
 }
@@ -157,6 +178,7 @@ int main(void) {
     assert(lift == 0 && fabsf((WALK * 0.4f + ahead) - first) < 0.001f);
 
     Reactions();
+    Chases();
 
     // A herd that fled far is not replaced by a new one at its old home, nor dropped while near
     Fresh();

@@ -20,15 +20,16 @@ build/wander-debug: $(SRC) $(HDR) Makefile
 	@mkdir -p build
 	$(CC) $(CFLAGS) -O1 -fsanitize=address,undefined $(SRC) -o $@ $(LDLIBS)
 
-test: build/terrain-test build/props-test build/player-test build/sound-test build/daylight-test build/deer-test build/weather-test build/minimap-test
-	./build/terrain-test
-	./build/props-test
-	./build/player-test
-	./build/sound-test
-	./build/daylight-test
-	./build/deer-test
-	./build/weather-test
-	./build/minimap-test
+TESTS := $(patsubst tests/%_test.c,%,$(wildcard tests/*_test.c))
+
+.PHONY: $(TESTS:%=check-%)
+
+# All at once, each printing when it is done. Carries on past a failure, then reports it.
+test:
+	@$(MAKE) --no-print-directory -k -j$(shell sysctl -n hw.ncpu) $(TESTS:%=check-%)
+
+$(TESTS:%=check-%): check-%: build/%-test
+	@./$< > $<.log 2>&1; result=$$?; cat $<.log; exit $$result
 
 # Each test includes the .c files it checks
 build/%-test: tests/%_test.c $(SRC) $(HDR) Makefile
