@@ -81,6 +81,38 @@ static Mood Alone(float x, float z, float distance, bool behind) {
     return herd.deer[0].mood;
 }
 
+// A deer watching someone to one side turns its head to them, and its body only if they're out of reach
+static void Heads(void) {
+    Fresh();
+    Herd *near;
+    Deer *d = Subject(&near);
+    float x = d->x, z = d->z;
+    for (float side = -2.4f; side < 2.5f; side += 0.4f) {
+        Vector3 eye = Standing(x + 24 * cosf(side), z + 24 * sinf(side));
+        DeerUpdate(eye, 0);
+        DeerUpdate(eye, 1 / 60.0f); // standing still
+        Herd herd = {.count = 1, .homeX = x, .homeZ = z, .deer = {{.x = x, .z = z, .size = 1, .left = 9, .random = 1}}};
+        Deer *alone = &herd.deer[0];
+        for (int frame = 0; frame < 240; frame++) Live(alone, &herd, 1 / 60.0f);
+        assert(alone->mood == WATCH && fabsf(alone->heading + alone->look - side) < 0.05f && fabsf(alone->look) <= NECK);
+        assert(fabsf(side) > NECK || alone->heading == 0);
+
+        // The nose really points that way: the drawn deer, less one looking straight ahead
+        static DeerVertex turned[DEER_VERTICES], ahead[DEER_VERTICES];
+        Deer straight = *alone;
+        straight.heading += straight.look, straight.look = 0;
+        int count = Shape(alone, (Vector3){x, 0, z}, turned), first = 0;
+        assert(Shape(&straight, (Vector3){x, 0, z}, ahead) == count);
+        while (turned[first].paint != DARK) first++;
+        Vector2 a = {0}, b = {0}; // from the nose's wide end to its tip
+        for (int i = first; turned[i].paint == DARK; i += 3) {
+            a = Vector2Add(a, (Vector2){turned[i + 2].x - turned[i].x, turned[i + 2].z - turned[i].z});
+            b = Vector2Add(b, (Vector2){ahead[i + 2].x - ahead[i].x, ahead[i + 2].z - ahead[i].z});
+        }
+        assert(Vector2Distance(Vector2Normalize(a), Vector2Normalize(b)) < 0.25f); // the two stand on slightly different slopes
+    }
+}
+
 // Smell reaches deer downwind, even those facing away; hills hide the player from sight
 static void Stalking(void) {
     Fresh();
@@ -218,6 +250,7 @@ int main(void) {
     assert(lift == 0 && fabsf((WALK * 0.4f + ahead) - first) < 0.001f);
 
     Reactions();
+    Heads();
     Stalking();
     Chases();
 

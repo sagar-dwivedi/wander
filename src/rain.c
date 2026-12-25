@@ -11,7 +11,8 @@ static const char *rainVertexShader =
     "#version 330\n"
     "uniform mat4 mvp;\n"
     "uniform vec3 rainOffset, snowOffset;\n" // how far the drops have fallen, as seen from the camera
-    "uniform float snowShare, wind, time;\n"
+    "uniform vec3 streak;\n" // from a drop back along the way it seems to come
+    "uniform float snowShare, time;\n"
     "out vec3 position;\n"
     "out float alpha;\n"
     "flat out float snow;\n"
@@ -22,9 +23,9 @@ static const char *rainVertexShader =
     "    snow = h.w < snowShare ? 1.0 : 0.0;\n"
     "    vec3 p = mod(h.xyz * " TO_STRING(BOX) ".0 + mix(rainOffset, snowOffset, snow), " TO_STRING(BOX) ".0) - 0.5 * " TO_STRING(BOX) ".0;\n"
     "    p.xz += snow * 0.25 * vec2(sin(time * 1.3 + n), cos(time * 1.1 + n * 1.7));\n" // flakes flutter
-    "    vec3 right = normalize(vec3(-p.z, 0.0, p.x) + 1e-5);\n"
+    "    vec3 right = normalize(cross(p, snow > 0.5 ? vec3(0.0, 1.0, 0.0) : streak) + 1e-5);\n"
     // A drop is a thin streak along the way it falls; a flake is a speck facing the camera
-    "    vec3 along = snow > 0.5 ? normalize(cross(p, right) + 1e-5) * 0.035 : -vec3(0.98 * wind, -9.0, 0.68 * wind) * 0.05;\n"
+    "    vec3 along = snow > 0.5 ? normalize(cross(p, right) + 1e-5) * 0.035 : streak;\n"
     "    float x = corner == 1 || corner == 2 || corner == 4 ? 0.5 : -0.5;\n"
     "    float y = corner == 2 || corner == 4 || corner == 5 ? 1.0 : 0.0;\n"
     "    position = p + right * x * mix(0.008, 0.035, snow) + along * y;\n"
@@ -46,7 +47,7 @@ static const char *rainFragmentShader =
 
 static WorldShader shader;
 static unsigned int vao;
-static int rainOffsetAt, snowOffsetAt, snowShareAt;
+static int rainOffsetAt, snowOffsetAt, snowShareAt, streakAt;
 static double rainFallen[3], snowFallen[3];
 
 void RainLoad(void) {
@@ -54,6 +55,7 @@ void RainLoad(void) {
     rainOffsetAt = GetShaderLocation(shader.shader, "rainOffset");
     snowOffsetAt = GetShaderLocation(shader.shader, "snowOffset");
     snowShareAt = GetShaderLocation(shader.shader, "snowShare");
+    streakAt = GetShaderLocation(shader.shader, "streak");
     vao = rlLoadVertexArray();
 }
 
@@ -70,8 +72,16 @@ static Vector3 Fall(double fallen[3], Vector3 velocity, Vector3 eye, float secon
 
 void RainDraw(Vector3 eye, Weather weather, float seconds) {
     float wind = weather.wind;
-    Vector3 rain = Fall(rainFallen, (Vector3){0.98f * wind, -9, 0.68f * wind}, eye, seconds);
+    Vector3 falling = {0.98f * wind, -9, 0.68f * wind};
+    Vector3 rain = Fall(rainFallen, falling, eye, seconds);
     Vector3 snow = Fall(snowFallen, (Vector3){0.66f * wind, -1.2f, 0.46f * wind}, eye, seconds);
+    // To someone moving, drops seem to come from ahead
+    static Vector3 last, moving;
+    Vector3 moved = Vector3Subtract(eye, last);
+    last = eye;
+    if (seconds > 0 && Vector3Length(moved) < 20) moving = Vector3Lerp(moving, Vector3Scale(moved, 1 / seconds), 1 - expf(-10 * seconds));
+    Vector3 streak = Vector3ClampValue(Vector3Scale(Vector3Subtract(moving, falling), 0.05f), 0, 1);
+
     int count = (int)(DROPS * RainFalling(weather));
     if (count <= 0) return;
 
@@ -82,6 +92,7 @@ void RainDraw(Vector3 eye, Weather weather, float seconds) {
     WorldShaderUse(&shader, MatrixMultiply(look, rlGetMatrixProjection()));
     rlSetUniform(rainOffsetAt, &rain, RL_SHADER_UNIFORM_VEC3, 1);
     rlSetUniform(snowOffsetAt, &snow, RL_SHADER_UNIFORM_VEC3, 1);
+    rlSetUniform(streakAt, &streak, RL_SHADER_UNIFORM_VEC3, 1);
     rlSetUniform(snowShareAt, &share, RL_SHADER_UNIFORM_FLOAT, 1);
     rlDisableDepthMask(); // drops don't hide one another
     rlDisableBackfaceCulling();

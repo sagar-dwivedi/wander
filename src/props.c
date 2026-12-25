@@ -214,7 +214,7 @@ static const char *propFragmentShader =
     "out vec4 color;\n"
     SHADE_GLSL
     "void main() {\n"
-    "    vec3 normal = normalize(cross(dFdx(position), dFdy(position)));\n" // flat faces, so none are stored
+    "    vec3 normal = faceNormal(position);\n" // flat faces, so none are stored
     "    vec4 grain = texture(noise, (shape.xz + shape.y * vec2(0.7, 0.4)) / 3.0);\n"
     "    vec3 c = surface < 0.5 ? vec3(0.085, 0.055, 0.035)\n"
     "           : surface < 1.5 ? mix(vec3(0.022, 0.060, 0.022), vec3(0.060, 0.095, 0.028), tint)\n" // needles

@@ -108,6 +108,9 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "    return 1.0 - 0.75 * cloudThickness(cloudNoise(cloudAt.xy + up / " TO_STRING(CLOUD_SPAN) ".0)) * (1.0 - cover * cover);\n" \
     "}\n" \
     "\n" \
+    "vec3 faceNormal(vec3 position) {\n" /* of a flat face, outwards. A mirror turns faces inside out, so the sign turns too */ \
+    "    return normalize(cross(dFdx(position), dFdy(position))) * (gl_FrontFacing ? 1.0 : -1.0);\n" \
+    "}\n" \
     "vec3 skyColor(vec3 dir) {\n" \
     "    vec3 c = mix(daylight[2], daylight[3], exp(-3.5 * max(dir.y, 0.0)));\n" \
     "    return c + daylight[4] * pow(max(dot(dir, daylight[7]), 0.0), 12.0);\n" /* glow around the sun */ \

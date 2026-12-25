@@ -27,6 +27,7 @@
 #define HEARS 10.0f          // the blind spot behind: 60 degrees
 #define PER_SPEED 3.5f       // extra distance for each unit a second the player moves
 #define SMELLS 12.0f         // extra straight downwind of them, in a clear day's breeze
+#define NECK 1.3f            // furthest the head turns, in radians: 75 degrees
 #define EYES 1.3f            // how high a grown deer's are
 #define BOLT 0.6f            // runs when they come this share of that distance
 
@@ -43,6 +44,9 @@ typedef struct {
     float tail;           // 0 down to 1 up, showing white
     float delay;          // seconds before a startled deer gets going
     float turning;        // radians per second while walking
+    float look;           // how far the head is turned from the body, positive to its right
+    float alert;          // 0 to 1, how far the ears are pricked
+    float clock;          // seconds, for the ears
     unsigned int random;
     Mood mood;
     bool antlers;
@@ -268,6 +272,13 @@ static void Live(Deer *d, Herd *herd, float seconds) {
     d->run = Ease(d->run, running, 8, seconds);
     d->gait = Ease(d->gait, d->mood == STROLL || running, 4, seconds);
 
+    float side = remainderf(atan2f(threat.z - d->z, threat.x - d->x) - d->heading, 2 * PI); // which way the player is
+    float look = d->mood == WATCH ? Clamp(side, -NECK, NECK) // eyes on them
+               : d->mood == LOOK ? (sinf(d->left * 1.6f + d->size * 40) > 0 ? 0.8f : -0.8f) : 0; // about, to one side and the other
+    d->look = Ease(d->look, look, d->mood == WATCH ? 7 : 3, seconds);
+    d->alert = Ease(d->alert, d->mood == WATCH, 8, seconds);
+    d->clock += seconds;
+
     if (running) {
         TurnTo(d, Escape(d), 6, seconds);
         d->phase = fmodf(d->phase + seconds * 2.4f, 1);
@@ -280,8 +291,7 @@ static void Live(Deer *d, Herd *herd, float seconds) {
             if (!(moved = Move(d, speed, seconds))) d->heading -= swerve;
         }
     } else if (d->mood == WATCH) {
-        float towards = atan2f(threat.z - d->z, threat.x - d->x);
-        if (fabsf(remainderf(towards - d->heading, 2 * PI)) > 0.9f) TurnTo(d, towards, 0.8f, seconds); // keeps them in view
+        if (fabsf(side) > NECK) TurnTo(d, d->heading + side, 0.8f, seconds); // the neck can't reach, so the body helps
     } else if (d->mood == STROLL && d->head < 0.3f) { // lifts its head before setting off
         float turn = d->turning;
         float homeX = herd->homeX - d->x, homeZ = herd->homeZ - d->z;
@@ -359,6 +369,15 @@ static Vector3 Place(const Body *b, float x, float y, float z) {
     return Vector3Add(b->origin, Vector3Add(at, Vector3Scale(b->right, z * b->size)));
 }
 
+// A space of its own for a part that turns: carried by the body b, centred at a point, facing yaw to its right
+static Body Turned(const Body *b, Vector3 at, float yaw) {
+    Body part = *b;
+    part.origin = at;
+    part.forward = Vector3Add(Vector3Scale(b->forward, cosf(yaw)), Vector3Scale(b->right, sinf(yaw)));
+    part.right = Vector3Subtract(Vector3Scale(b->right, cosf(yaw)), Vector3Scale(b->forward, sinf(yaw)));
+    return part;
+}
+
 // A six-sided tapering beam between two world points
 static void Beam(Body *b, Vector3 from, Vector3 to, float fromRadius, float toRadius, Paint paint) {
     Vector3 axis = Vector3Normalize(Vector3Subtract(to, from));
@@ -410,26 +429,30 @@ static int Shape(const Deer *d, Vector3 eye, DeerVertex *out) {
     float tailX = Lerp(-0.70f, -0.72f, d->tail), tailY = Lerp(0.72f, 1.14f, d->tail); // raised as a warning
     Beam(&b, Place(&b, -0.58f, 0.88f, 0), Place(&b, tailX, tailY, 0), Lerp(0.06f, 0.11f, d->tail), 0, PALE);
 
-    // Neck and head, swinging down to graze
+    // Neck and head, swinging down to graze. The neck turns on the body, and the head as much again on the neck.
+    Body neck = Turned(&b, Place(&b, 0.42f, 0.86f, 0), d->look / 2);
     float tilt = Lerp(56, -58, d->head) * DEG2RAD;
-    float baseX = 0.42f, baseY = 0.86f;
-    float pollX = baseX + cosf(tilt) * 0.46f, pollY = baseY + sinf(tilt) * 0.46f;
-    Beam(&b, Place(&b, baseX, baseY, 0), Place(&b, pollX, pollY, 0), 0.155f, 0.085f, COAT);
-    float nose = Lerp(-18, -75, d->head) * DEG2RAD;
-    float eyeX = pollX + cosf(nose) * 0.12f, eyeY = pollY + sinf(nose) * 0.12f;
-    float tipX = pollX + cosf(nose) * 0.30f, tipY = pollY + sinf(nose) * 0.30f;
-    Beam(&b, Place(&b, pollX - cosf(nose) * 0.08f, pollY - sinf(nose) * 0.08f, 0), Place(&b, eyeX, eyeY, 0), 0, 0.095f, COAT);
-    Beam(&b, Place(&b, eyeX, eyeY, 0), Place(&b, tipX, tipY, 0), 0.095f, 0.042f, COAT);
-    Beam(&b, Place(&b, tipX, tipY, 0), Place(&b, tipX + cosf(nose) * 0.04f, tipY + sinf(nose) * 0.04f, 0), 0.042f, 0, DARK);
+    Vector3 poll = Place(&neck, cosf(tilt) * 0.46f, sinf(tilt) * 0.46f, 0); // where they meet
+    Beam(&b, neck.origin, poll, 0.155f, 0.085f, COAT);
+    Body head = Turned(&neck, poll, d->look / 2);
+    float nose = Lerp(-18, -75, d->head) * DEG2RAD, noseX = cosf(nose), noseY = sinf(nose);
+    Vector3 eyes = Place(&head, noseX * 0.12f, noseY * 0.12f, 0), tip = Place(&head, noseX * 0.30f, noseY * 0.30f, 0);
+    Beam(&b, Place(&head, noseX * -0.08f, noseY * -0.08f, 0), eyes, 0, 0.095f, COAT);
+    Beam(&b, eyes, tip, 0.095f, 0.042f, COAT);
+    Beam(&b, tip, Place(&head, noseX * 0.34f, noseY * 0.34f, 0), 0.042f, 0, DARK);
     for (int side = -1; side <= 1; side += 2) {
-        Beam(&b, Place(&b, pollX, pollY + 0.05f, 0.05f * side), Place(&b, pollX - 0.05f, pollY + 0.21f, 0.15f * side), 0.035f, 0, COAT); // ear
+        // Ears prick forwards when alert, lie back when running, and now and then one flicks
+        float beat = fmodf(d->clock + d->size * 40, side < 0 ? 3.7f : 5.3f) / 0.25f;
+        float flick = beat < 1 ? sinf(beat * PI) : 0, along = -0.05f + 0.09f * d->alert - 0.10f * d->run;
+        Vector3 ear = Place(&head, along - 0.05f * flick, 0.21f + 0.03f * d->alert - 0.08f * flick, (0.15f - 0.05f * d->alert + 0.05f * flick) * side);
+        Beam(&b, Place(&head, 0, 0.05f, 0.05f * side), ear, 0.035f, 0, COAT);
         if (!d->antlers) continue;
-        Vector3 root = Place(&b, pollX + 0.02f, pollY + 0.06f, 0.035f * side);
-        Vector3 bend = Place(&b, pollX - 0.08f, pollY + 0.30f, 0.20f * side);
-        Vector3 end = Place(&b, pollX + 0.12f, pollY + 0.45f, 0.20f * side);
+        Vector3 root = Place(&head, 0.02f, 0.06f, 0.035f * side);
+        Vector3 bend = Place(&head, -0.08f, 0.30f, 0.20f * side);
+        Vector3 end = Place(&head, 0.12f, 0.45f, 0.20f * side);
         Beam(&b, root, bend, 0.028f, 0.02f, HORN);
         Beam(&b, bend, end, 0.02f, 0, HORN);
-        Beam(&b, bend, Place(&b, pollX - 0.14f, pollY + 0.48f, 0.25f * side), 0.018f, 0, HORN);
+        Beam(&b, bend, Place(&head, -0.14f, 0.48f, 0.25f * side), 0.018f, 0, HORN);
     }
 
     // Walking moves one leg at a time: left hind, left fore, right hind, right fore.
@@ -479,7 +502,7 @@ static const char *deerFragmentShader =
     "out vec4 color;\n"
     SHADE_GLSL
     "void main() {\n"
-    "    vec3 normal = normalize(cross(dFdx(position), dFdy(position)));\n"
+    "    vec3 normal = faceNormal(position);\n"
     "    vec3 c = paint < 0.5 ? vec3(0.170, 0.085, 0.038)\n" // coat
     "           : paint < 1.5 ? vec3(0.42, 0.37, 0.28)\n"    // rump and tail
     "           : paint < 2.5 ? vec3(0.025, 0.018, 0.014)\n" // nose and hooves
