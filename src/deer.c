@@ -420,6 +420,8 @@ static int Shape(const Deer *d, Vector3 eye, DeerVertex *out) {
     b.up = Vector3CrossProduct(b.right, b.forward);
     float hop = d->run * 0.3f * fmaxf(sinf(2 * PI * d->phase), 0) * s; // a run leaves the ground
     b.origin = (Vector3){d->x - eye.x, (front + back) / 2 + hop - eye.y, d->z - eye.z};
+    // Tilting about the ground would swing the body off its legs, so it's moved back to be right above them
+    b.origin = Vector3Add(b.origin, Vector3Scale(Vector3Subtract((Vector3){0, 1, 0}, b.up), 0.77f * s));
 
     // Trunk of the body: rump, hips, belly, chest, breast
     Beam(&b, Place(&b, -0.62f, 0.82f, 0), Place(&b, -0.48f, 0.80f, 0), 0, 0.19f, PALE);

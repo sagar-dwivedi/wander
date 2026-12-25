@@ -113,6 +113,22 @@ static void Heads(void) {
     }
 }
 
+// However steep the ground, the body stays over the hooves
+static void Balanced(void) {
+    int steep = 0;
+    for (int i = 0; i < 20000; i++) {
+        Deer d = {.x = i % 200 * 23.7f - 2000, .z = i / 200 * 41.3f - 2000, .heading = (float)i, .size = 1};
+        if (!Open(d.x, d.z)) continue;
+        static DeerVertex v[DEER_VERTICES];
+        Shape(&d, (Vector3){d.x, 0, d.z}, v);
+        float along = 0;
+        for (int k = 18; k < 90; k++) along += (v[k].x * cosf(d.heading) + v[k].z * sinf(d.heading)) / 72; // hips to chest
+        assert(fabsf(along + 0.055f) < 0.05f); // where it is on level ground
+        steep += fabsf(LandBed(d.x + cosf(d.heading), d.z + sinf(d.heading)) - LandBed(d.x, d.z)) > 0.4f;
+    }
+    assert(steep > 50); // or this showed nothing
+}
+
 // Smell reaches deer downwind, even those facing away; hills hide the player from sight
 static void Stalking(void) {
     Fresh();
@@ -250,6 +266,7 @@ int main(void) {
     assert(lift == 0 && fabsf((WALK * 0.4f + ahead) - first) < 0.001f);
 
     Reactions();
+    Balanced();
     Heads();
     Stalking();
     Chases();
