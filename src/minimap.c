@@ -116,7 +116,8 @@ void MinimapLoad(Vector3 eye, unsigned int seed) {
         snprintf(marksPath, sizeof marksPath, "%s/marks-%u.txt", folder, seed);
         LoadMarks();
     }
-    Refresh(&small, eye); // the large one waits until it is opened
+    Refresh(&small, eye);
+    Refresh(&large, eye); // or opening it the first time would hold up the game
     for (int i = 0; i < 2; i++) {
         Map *map = i ? &large : &small;
         map->texture = LoadTextureFromImage((Image){map->dots, MAP_SIDE, MAP_SIDE, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});

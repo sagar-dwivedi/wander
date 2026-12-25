@@ -45,20 +45,38 @@ static void Wade(const Player *player) {
 #define DAY_MINUTES 24.0f    // a whole day and night, in real time: an hour a minute
 #define SKIP_HOURS 2.0f      // game hours per second while T is held
 
-#define FADE_SECONDS 1.0f    // from the loading screen into the world
+// The opening: the title on a plain background, which clears to show the world, then the title goes too.
+// Behind the plain background the first frames can be slow without it showing.
+#define HOLD_SECONDS 0.6f
+#define CLEAR_SECONDS 1.6f
+#define TITLE_SECONDS 1.2f
+#define OPENING_SECONDS (HOLD_SECONDS + CLEAR_SECONDS + TITLE_SECONDS)
+#define SLOW_LOADING 0.5f // seconds; the progress bar shows only after this, as it would just flash by
 
-static void DrawLoading(float done, float opacity) {
-    int width = GetScreenWidth(), height = GetScreenHeight(), middle = height / 2;
-    DrawRectangle(0, 0, width, height, Fade((Color){18, 28, 34, 255}, opacity));
-    DrawText("Wander", (width - MeasureText("Wander", 80)) / 2, middle - 80, 80, Fade(RAYWHITE, opacity));
-    DrawRectangle(width / 2 - 150, middle + 30, 300, 4, Fade(RAYWHITE, opacity * 0.2f));
-    DrawRectangle(width / 2 - 150, middle + 30, (int)(300 * done), 4, Fade(RAYWHITE, opacity));
+// How far through a part of the opening it is, 0 to 1, starting and ending gently
+static float Through(float opening, float start, float length) {
+    float t = Clamp((opening - start) / length, 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
+static void DrawOpening(float opening) {
+    int width = GetScreenWidth(), height = GetScreenHeight(), left = (width - MeasureText("Wander", 80)) / 2, top = height / 2 - 40;
+    float title = 1 - Through(opening, HOLD_SECONDS + CLEAR_SECONDS, TITLE_SECONDS);
+    DrawRectangle(0, 0, width, height, Fade((Color){18, 28, 34, 255}, 1 - Through(opening, HOLD_SECONDS, CLEAR_SECONDS)));
+    DrawText("Wander", left + 2, top + 2, 80, Fade(BLACK, title * 0.4f)); // stays readable on a bright sky
+    DrawText("Wander", left, top, 80, Fade(RAYWHITE, title));
 }
 
 static void ShowLoading(float done) {
+    static double start;
+    if (done == 0) start = GetTime();
     BeginDrawing();
-    ClearBackground(BLACK);
-    DrawLoading(done, 1);
+    DrawOpening(0);
+    if (GetTime() - start > SLOW_LOADING) {
+        int left = GetScreenWidth() / 2 - 150, top = GetScreenHeight() / 2 + 70;
+        DrawRectangle(left, top, 300, 4, Fade(RAYWHITE, 0.2f));
+        DrawRectangle(left, top, (int)(300 * done), 4, RAYWHITE);
+    }
     EndDrawing();
 }
 
@@ -92,7 +110,7 @@ int main(int count, char **arguments) {
 
     bool showStats = false, headBob = true, mapOpen = false;
     float hour = 8; // morning
-    float fade = 1; // how much of the loading screen still shows
+    float opening = 0; // seconds since the game appeared
     double played = 0; // game hours
     int held = -1;     // a weather kind chosen with V, or -1 to let it change by itself
     Weather weather = WeatherOf(WEATHER_CLEAR);
@@ -102,7 +120,8 @@ int main(int count, char **arguments) {
         ProfileFrame();
         if (IsKeyPressed(KEY_F3)) showStats = !showStats;
         if (IsKeyPressed(KEY_B)) headBob = !headBob;
-        if (IsKeyPressed(KEY_M)) SetMasterVolume((muted = !muted) ? 0 : 1);
+        if (IsKeyPressed(KEY_M)) muted = !muted;
+        SetMasterVolume(muted ? 0 : Through(opening, HOLD_SECONDS, CLEAR_SECONDS)); // rises as the world appears
         if (IsKeyPressed(KEY_TAB)) mapOpen = !mapOpen;
         if (IsKeyPressed(KEY_P)) MinimapMark(player.camera.position);
         if (IsKeyPressed(KEY_F)) player.flying = !player.flying;
@@ -154,7 +173,7 @@ int main(int count, char **arguments) {
             DrawText(stats, 10, 35, 20, RAYWHITE);
             DrawFPS(10, 60);
         }
-        if (fade > 0) DrawLoading(1, fade), fade -= seconds / FADE_SECONDS;
+        if (opening < OPENING_SECONDS) DrawOpening(opening), opening += seconds;
         if (ProfileReport(IsKeyPressed(KEY_R))) DrawText("Report saved", 10, GetScreenHeight() - 30, 20, RAYWHITE);
         ProfileStage(STAGE_WAIT);
         EndDrawing();
