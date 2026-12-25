@@ -5,7 +5,6 @@
 #include <math.h>
 #include <stddef.h>
 
-#define NOISE_SIZE 256
 #define SHADOW_SIZE 2048 // pixels per side
 #define EYE_WRAP 4096.0f // every texture repeats a whole number of times in this distance
 
@@ -148,36 +147,19 @@ WorldShader WorldShaderLoad(const char *name, const char *vertex, const char *fr
     };
 }
 
-// Fills out with several sizes of noise, stretched to 0..1, that repeats without a seam
-static void FillNoise(float *out, int cells, float offset) {
-    float low = INFINITY, high = -INFINITY;
-    for (int i = 0; i < NOISE_SIZE * NOISE_SIZE; i++) {
-        int column = i % NOISE_SIZE, row = i / NOISE_SIZE;
-        float x = (float)column / NOISE_SIZE, z = (float)row / NOISE_SIZE;
-        out[i] = 0;
-        float amplitude = 1;
-        for (int c = cells; c <= NOISE_SIZE / 4; c *= 2, amplitude *= 0.6f)
-            out[i] += amplitude * NoiseRepeating(x * c + offset, z * c, c);
-        low = fminf(low, out[i]);
-        high = fmaxf(high, out[i]);
-    }
-    for (int i = 0; i < NOISE_SIZE * NOISE_SIZE; i++) out[i] = (out[i] - low) / (high - low);
-}
-
 static Texture2D LoadNoise(void) {
-    static float r[NOISE_SIZE * NOISE_SIZE], g[NOISE_SIZE * NOISE_SIZE];
-    static Color pixels[NOISE_SIZE * NOISE_SIZE];
-    FillNoise(r, 4, 0);
-    FillNoise(g, 8, 0.5f);
-    for (int z = 0; z < NOISE_SIZE; z++) {
-        for (int x = 0; x < NOISE_SIZE; x++) {
-            int i = z * NOISE_SIZE + x, right = z * NOISE_SIZE + (x + 1) % NOISE_SIZE, down = (z + 1) % NOISE_SIZE * NOISE_SIZE + x;
-            float slopeX = Clamp((r[i] - r[right]) * 6 + 0.5f, 0, 1), slopeZ = Clamp((r[i] - r[down]) * 6 + 0.5f, 0, 1);
-            pixels[i] = (Color){(unsigned char)(r[i] * 255 + 0.5f), (unsigned char)(g[i] * 255 + 0.5f),
+    static Color pixels[PATTERN_SIZE * PATTERN_SIZE];
+    for (int z = 0; z < PATTERN_SIZE; z++) {
+        for (int x = 0; x < PATTERN_SIZE; x++) {
+            const float pixel = 1.0f / PATTERN_SIZE;
+            float u = (x + 0.5f) * pixel, v = (z + 0.5f) * pixel; // the middle of each pixel
+            Vector2 here = NoisePattern(u, v);
+            float slopeX = Clamp((here.x - NoisePattern(u + pixel, v).x) * 6 + 0.5f, 0, 1), slopeZ = Clamp((here.x - NoisePattern(u, v + pixel).x) * 6 + 0.5f, 0, 1);
+            pixels[z * PATTERN_SIZE + x] = (Color){(unsigned char)(here.x * 255 + 0.5f), (unsigned char)(here.y * 255 + 0.5f),
                                 (unsigned char)(slopeX * 255 + 0.5f), (unsigned char)(slopeZ * 255 + 0.5f)};
         }
     }
-    Texture2D texture = LoadTextureFromImage((Image){pixels, NOISE_SIZE, NOISE_SIZE, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});
+    Texture2D texture = LoadTextureFromImage((Image){pixels, PATTERN_SIZE, PATTERN_SIZE, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8});
     GenTextureMipmaps(&texture); // averages out far away instead of shimmering
     SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
     SetTextureFilter(texture, TEXTURE_FILTER_ANISOTROPIC_8X);

@@ -75,3 +75,16 @@ static float TriangleHeight(float x, float z, float floor) {
 
 float LandHeight(float x, float z) { return TriangleHeight(x, z, 0); }
 float LandBed(float x, float z) { return TriangleHeight(x, z, -INFINITY); }
+
+// Must match raggedHeight and rockiness in shading.h, and the end of the land's fragment
+// shader. Each limit is where the shader is halfway from one kind of ground to the next.
+LandKind LandKindAt(float x, float z) {
+    float land = LandBed(x, z);
+    if (land < 0) return LAND_WATER;
+    Vector3 normal = Vector3Normalize((Vector3){LandBed(x - 1, z) - LandBed(x + 1, z), 2, LandBed(x, z - 1) - LandBed(x, z + 1)});
+    Vector2 mid = NoisePattern(x / 32, z / 32), wide = NoisePattern(x / 256, z / 256);
+    float h = land + (mid.x - 0.5f) * 5 * SmoothStep(1, 8, land) + (wide.y - 0.5f) * 40 * SmoothStep(20, 60, land);
+    if (h > SNOW_LINE && normal.y > 0.675f) return LAND_SNOW;
+    if (h > TREE_LINE + 2 || normal.y + (mid.y - 0.5f) * 0.25f < 0.76f) return LAND_ROCK;
+    return h < 2 ? LAND_SAND : LAND_GRASS;
+}

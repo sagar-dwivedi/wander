@@ -34,10 +34,11 @@ static Color CellColor(int cellX, int cellZ) {
     if (height < 0) return ColorLerp((Color){96, 158, 190, 255}, (Color){38, 84, 128, 255}, fminf(-height / 8, 1));
 
     float east = (LandBed(x + 4, z) - height) / 4, south = (LandBed(x, z + 4) - height) / 4;
+    LandKind kind = LandKindAt(x, z);
     Prop prop;
-    Color c = height > SNOW_LINE ? (Color){226, 232, 240, 255}
-            : height > TREE_LINE || hypotf(east, south) > 0.9f ? (Color){134, 128, 118, 255}
-            : height < 2 ? (Color){204, 188, 138, 255}
+    Color c = kind == LAND_SNOW ? (Color){226, 232, 240, 255}
+            : kind == LAND_ROCK ? (Color){134, 128, 118, 255}
+            : kind == LAND_SAND ? (Color){204, 188, 138, 255}
             : PropInCell(cellX, cellZ, &prop) && PropIsTree(prop.kind) ? (Color){52, 92, 48, 255}
                                                                       : (Color){118, 152, 78, 255};
     return ColorBrightness(c, Clamp((east + south) * 0.45f, -0.45f, 0.3f)); // lit from the north-west, as maps are

@@ -61,6 +61,7 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
 
 // What the ground is made of, shared by the land and what grows on it.
 // "mid" and "wide" are the noise image sampled at world / 32 and world / 256.
+// LandKindAt works out the same thing for the game, so change both together.
 #define GROUND_GLSL \
     "float raggedHeight(float land, vec4 mid, vec4 wide) {\n" /* uneven edges between kinds of ground */ \
     "    return land + (mid.r - 0.5) * 5.0 * smoothstep(1.0, 8.0, land)\n" \

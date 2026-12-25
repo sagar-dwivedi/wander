@@ -46,6 +46,23 @@ static void TestHeights(void) {
         assert(fabsf(LandHeight(x, -x) - LandHeight(x + 0.25f, -x)) < 0.6f);
 }
 
+// Snow lies only where it isn't too steep, and well away from the uneven edges each kind is where it should be
+static void TestKinds(void) {
+    int seen[LAND_SNOW + 1] = {0};
+    for (int i = 0; i < 100000; i++) {
+        float x = Random(8000), z = Random(8000), h = LandBed(x, z);
+        LandKind kind = LandKindAt(x, z);
+        assert((kind == LAND_WATER) == (h < 0));
+        float up = 1 / sqrtf(1 + Vector2LengthSqr((Vector2){(LandBed(x + 1, z) - LandBed(x - 1, z)) / 2, (LandBed(x, z + 1) - LandBed(x, z - 1)) / 2}));
+        if (up < 0.55f && h > 8) assert(kind == LAND_ROCK), seen[kind]++;
+        if (up < 0.95f) continue;
+        if (h > SNOW_LINE + 23) assert(kind == LAND_SNOW), seen[kind]++;
+        if (h > 8 && h < TREE_LINE - 23) assert(kind == LAND_GRASS), seen[kind]++;
+        if (h > 0 && h < 1) assert(kind == LAND_SAND), seen[kind]++;
+    }
+    for (int k = LAND_SAND; k <= LAND_SNOW; k++) assert(seen[k] > 100);
+}
+
 static Vector2 CurrentAt(float x, float z) {
     River here, west, east, north, south;
     LandShape(x, z, &here), LandShape(x - 1, z, &west), LandShape(x + 1, z, &east), LandShape(x, z - 1, &north), LandShape(x, z + 1, &south);
@@ -267,6 +284,7 @@ static void TestLoading(void) {
 
 int main(void) {
     TestHeights();
+    TestKinds();
     TestRivers();
     TestSeeds();
     TestVisibility();

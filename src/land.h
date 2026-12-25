@@ -12,6 +12,10 @@ void LandSeed(unsigned int seed);
 float LandHeight(float x, float z); // drawn surface: ground, or water at 0
 float LandBed(float x, float z);    // same, but the lake bed under water
 
+// What the ground looks like at a point: whichever the land's shader shows most of there
+typedef enum { LAND_WATER, LAND_SAND, LAND_GRASS, LAND_ROCK, LAND_SNOW } LandKind;
+LandKind LandKindAt(float x, float z);
+
 // For building the land: how far across the nearest river a point is (negative on one bank), and how fast it runs, 0 to 1
 typedef struct { float across, pace; } River;
 float LandShape(float x, float z, River *river); // height at one point, not on the drawn triangles between points

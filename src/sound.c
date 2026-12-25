@@ -495,15 +495,15 @@ static float Forest(float x, float z, int reach) {
 }
 
 Ground SoundGroundAt(float x, float z) {
-    float h = LandBed(x, z);
     PropKind on = PROP_ROCK;
-    if (PropsTop(x, z, &on) > h) return on == PROP_LOG ? GROUND_WOOD : GROUND_ROCK;
-    if (h < 0) return GROUND_WATER;
-    if (h < 2.5f) return GROUND_SAND;
-    if (h > SNOW_LINE) return GROUND_SNOW;
-    float slopeX = LandBed(x + 1, z) - h, slopeZ = LandBed(x, z + 1) - h;
-    if (h > TREE_LINE || slopeX * slopeX + slopeZ * slopeZ > 0.5f) return GROUND_ROCK;
-    return Forest(x, z, 1) > 0.3f ? GROUND_LEAVES : GROUND_GRASS;
+    if (PropsTop(x, z, &on) > LandBed(x, z)) return on == PROP_LOG ? GROUND_WOOD : GROUND_ROCK;
+    switch (LandKindAt(x, z)) {
+        case LAND_WATER: return GROUND_WATER;
+        case LAND_SAND: return GROUND_SAND;
+        case LAND_ROCK: return GROUND_ROCK;
+        case LAND_SNOW: return GROUND_SNOW;
+        default: return Forest(x, z, 1) > 0.3f ? GROUND_LEAVES : GROUND_GRASS;
+    }
 }
 
 Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight) {
