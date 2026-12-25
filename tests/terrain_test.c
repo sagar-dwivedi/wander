@@ -193,6 +193,35 @@ static void UpdateUntilLoaded(Vector3 eye, bool nearestFirst) {
     }
 }
 
+// Water that can be seen is always found, and views without any are mostly passed over
+static void TestWaterInView(void) {
+    int shown = 0, passed = 0;
+    for (int view = 0; view < 60; view++) {
+        int place = view / 6;
+        float x = place * 1800.0f, z = place * -1000.0f, angle = view % 6 * PI / 3;
+        if (view % 6 == 0) BuildNearby((Vector3){x, 0, z}, INFINITY);
+        Vector3 eye = {x, LandHeight(x, z) + (view % 12 < 6 ? 1.8f : 40), z}, target = {x + cosf(angle), eye.y, z + sinf(angle)};
+        Matrix look = MatrixLookAt(eye, target, (Vector3){0, 1, 0});
+        look.m12 = look.m13 = look.m14 = 0;
+        Matrix mvp = MatrixMultiply(look, MatrixPerspective(60 * DEG2RAD, 16 / 9.0, 0.3, VIEW_DISTANCE));
+        bool found = TerrainWaterInView(mvp, eye), seen = false;
+        for (int i = 0; i < 400 && !seen; i++) { // look along lines to random points ahead
+            float way = angle + Random(45) * DEG2RAD, far = 5 + fabsf(Random(900));
+            Vector3 to = {x + cosf(way) * far, 0, z + sinf(way) * far};
+            Quaternion c = QuaternionTransform((Quaternion){to.x - eye.x, -eye.y, to.z - eye.z, 1}, mvp);
+            seen = PointHeight(to.x, to.z) < 0 && fabsf(c.x) < c.w && fabsf(c.y) < c.w && fabsf(c.z) < c.w;
+            for (float at = 1; at < far && seen; at += 1) {
+                float share = at / far;
+                seen = PointHeight(Lerp(x, to.x, share), Lerp(z, to.z, share)) < eye.y * (1 - share);
+            }
+        }
+        assert(found || !seen);
+        shown += seen, passed += !found;
+    }
+    printf("water seen in %d of 60 views, no reflection needed in %d\n", shown, passed);
+    assert(shown > 5 && passed > 5);
+}
+
 static float loaded = -1;
 static void Progress(float done) {
     assert(done >= loaded && done <= 1);
@@ -210,6 +239,8 @@ static void TestLoading(void) {
     WorldLoad(eye, Progress);
     assert(loaded == 1);
     assert(CountMissing(eye, false) == 0);
+    TestWaterInView();
+    BuildNearby(eye, INFINITY);
 
     // Fly across the origin, one chunk at a time
     for (int step = 0; step < 2 * GRID; step++) {

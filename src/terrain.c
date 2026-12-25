@@ -12,6 +12,8 @@
 
 #define SIDE (CHUNK_SIZE + 1) // vertices per side
 #define GRID 32 // slots per side; must be a power of two
+#define BLOCK 8 // units per side of the squares whose lowest ground is kept, for seeing whether land hides water
+#define BLOCKS (CHUNK_SIZE / BLOCK) // per side of a chunk; must be a power of two
 #define BUILD_SECONDS 0.001 // most time spent building land per frame
 #define LOAD_SECONDS 0.025 // of building between updates of the loading screen
 #define INDEX_ROOM (2 * CHUNK_SIZE * CHUNK_SIZE * 6) // the coarser levels together need less than the finest
@@ -38,6 +40,7 @@ typedef struct {
     int x, z;              // which chunk is in this slot, counted in chunks
     float low, high;
     float detailFrom[DETAILS]; // how far away each level of detail will do
+    float lowest[BLOCKS][BLOCKS]; // ground in each block, below 0 if any of it is under water
     Prop props[PROPS_PER_CHUNK];
     int propCount;
 } Chunk;
@@ -304,6 +307,12 @@ static void BuildChunk(Chunk *chunk, int chunkX, int chunkZ) {
     chunk->low = low;
     chunk->high = high;
     for (int i = 0; i < DETAILS; i++) chunk->detailFrom[i] = fmaxf(details[i].from, Stray(vertices, details[i].step) / MOST_STRAY);
+    for (int i = 0; i < BLOCKS * BLOCKS; i++) {
+        float *lowest = &chunk->lowest[i / BLOCKS][i % BLOCKS];
+        *lowest = INFINITY;
+        for (int k = 0; k < (BLOCK + 1) * (BLOCK + 1); k++) // with the vertices shared with the next block
+            *lowest = fminf(*lowest, h[i / BLOCKS * BLOCK + k / (BLOCK + 1) + 1][i % BLOCKS * BLOCK + k % (BLOCK + 1) + 1]);
+    }
     chunk->propCount = 0;
     int cells = CHUNK_SIZE / PROP_CELL;
     for (int z = 0; z < cells; z++)
@@ -516,13 +525,45 @@ void TerrainRipple(float x, float z, float strength) {
     nextRipple = (nextRipple + 1) % RIPPLES;
 }
 
+// Lowest ground in the block at (x, z), or -INFINITY where no land is loaded
+static float LowestAt(float x, float z) {
+    int blockX = (int)floorf(x / BLOCK), blockZ = (int)floorf(z / BLOCK);
+    int chunkX = (int)floorf(x / CHUNK_SIZE), chunkZ = (int)floorf(z / CHUNK_SIZE);
+    const Chunk *chunk = &chunks[chunkZ & (GRID - 1)][chunkX & (GRID - 1)];
+    if (!chunk->vao || chunk->x != chunkX || chunk->z != chunkZ) return -INFINITY;
+    return chunk->lowest[blockZ & (BLOCKS - 1)][blockX & (BLOCKS - 1)];
+}
+
+// Whether land rises above the straight line from the eye to water at (x, z). Never says so
+// wrongly: it counts only the lowest ground in each block, less what simpler shapes far off may lose.
+static bool Hidden(float x, float z, Vector3 eye) {
+    float dx = x - eye.x, dz = z - eye.z, distance = hypotf(dx, dz);
+    float corner = distance + BLOCK * 0.71f; // the far corner of the water's block, the last part to be hidden
+    for (float at = BLOCK; at < distance; at += BLOCK) {
+        float lowest = LowestAt(eye.x + dx * at / distance, eye.z + dz * at / distance);
+        if (lowest - MOST_STRAY * at > eye.y * (1 - at / corner)) return true;
+    }
+    return false;
+}
+
+static bool WaterShows(const Chunk *chunk, Vector3 eye) {
+    float half = BLOCK / 2.0f;
+    for (int z = 0; z < BLOCKS; z++) {
+        for (int x = 0; x < BLOCKS; x++) {
+            int cornerX = chunk->x * CHUNK_SIZE + x * BLOCK, cornerZ = chunk->z * CHUNK_SIZE + z * BLOCK;
+            if (chunk->lowest[z][x] < 0 && !Hidden(cornerX + half, cornerZ + half, eye)) return true;
+        }
+    }
+    return false;
+}
+
 bool TerrainWaterInView(Matrix mvp, Vector3 eye) {
     Frustum view = FrustumFromMatrix(mvp);
     for (int i = 0; i < GRID * GRID; i++) {
         const Chunk *chunk = &chunks[i / GRID][i % GRID];
         if (!chunk->vao || chunk->low > 0) continue;
         Vector3 corner = {(float)(chunk->x * CHUNK_SIZE) - eye.x, -eye.y, (float)(chunk->z * CHUNK_SIZE) - eye.z};
-        if (FrustumSeesBox(&view, (BoundingBox){corner, {corner.x + CHUNK_SIZE, corner.y, corner.z + CHUNK_SIZE}})) return true;
+        if (FrustumSeesBox(&view, (BoundingBox){corner, {corner.x + CHUNK_SIZE, corner.y, corner.z + CHUNK_SIZE}}) && WaterShows(chunk, eye)) return true;
     }
     return false;
 }
