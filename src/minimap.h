@@ -3,10 +3,11 @@
 
 #include "raylib.h"
 
-// A round map of the land nearby, north at the top, in the bottom right corner
+// A round map of the land nearby, north at the top: a small one in the bottom right corner,
+// or a large one in the middle of the screen that reaches four times as far.
 // Needs an open window; call after LandSeed. Each seed keeps its own marks between games.
 void MinimapLoad(Vector3 eye, unsigned int seed);
-void MinimapDraw(const Camera3D *camera); // call every frame, outside BeginMode3D
+void MinimapDraw(const Camera3D *camera, bool open); // open: the large one. Call every frame, outside BeginMode3D
 void MinimapMark(Vector3 place); // marks a place, or removes the mark already there
 void MinimapUnload(void);
 

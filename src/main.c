@@ -79,7 +79,7 @@ int main(void) {
     SoundLoad();
     bool muted = false;
 
-    bool showStats = false, headBob = true;
+    bool showStats = false, headBob = true, mapOpen = false;
     float hour = 8; // morning
     float fade = 1; // how much of the loading screen still shows
     double played = 0; // game hours
@@ -90,6 +90,7 @@ int main(void) {
         if (IsKeyPressed(KEY_F3)) showStats = !showStats;
         if (IsKeyPressed(KEY_B)) headBob = !headBob;
         if (IsKeyPressed(KEY_M)) SetMasterVolume((muted = !muted) ? 0 : 1);
+        if (IsKeyPressed(KEY_TAB)) mapOpen = !mapOpen;
         if (IsKeyPressed(KEY_P)) MinimapMark(player.camera.position);
         if (IsKeyPressed(KEY_F)) player.flying = !player.flying;
         PlayerUpdate(&player, ReadInput(), fminf(GetFrameTime(), LONGEST_FRAME));
@@ -117,11 +118,11 @@ int main(void) {
         int drawn = WorldDraw(eye);
         RainDraw(eye, weather, seconds);
         EndMode3D();
-        const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, P mark place, M mute, Esc quit"
-                                         : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, P mark place, B head bob, M mute, Esc quit";
+        const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, Tab map, P mark, M mute, Esc quit"
+                                         : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, Tab map, P mark, B head bob, M mute, Esc quit";
         DrawText(help, 11, 11, 20, BLACK); // dark edge, readable by day and by night
         DrawText(help, 10, 10, 20, RAYWHITE);
-        MinimapDraw(&player.camera);
+        MinimapDraw(&player.camera, mapOpen);
         if (held >= 0) {
             const char *note = TextFormat("Weather held: %s (V for next)", weatherNames[held]);
             DrawText(note, 11, showStats ? 86 : 36, 20, BLACK);

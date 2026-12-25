@@ -8,10 +8,12 @@
 #include <string.h>
 
 // Every dot shows the land it should
-static void Check(int cellX, int cellZ) {
-    for (int z = cellZ - MAP_SIDE / 2; z < cellZ + MAP_SIDE / 2; z += 3) {
-        for (int x = cellX - MAP_SIDE / 2; x < cellX + MAP_SIDE / 2; x += 3) {
-            Color shown = dots[z & (MAP_SIDE - 1)][x & (MAP_SIDE - 1)], right = CellColor(x, z);
+static void Check(Map *map, float x, float z) {
+    Refresh(map, (Vector3){x, 0, z});
+    int cellX = (int)floorf(x / map->cell), cellZ = (int)floorf(z / map->cell);
+    for (int cz = cellZ - MAP_SIDE / 2; cz < cellZ + MAP_SIDE / 2; cz += 5) {
+        for (int cx = cellX - MAP_SIDE / 2; cx < cellX + MAP_SIDE / 2; cx += 3) {
+            Color shown = map->dots[cz & (MAP_SIDE - 1)][cx & (MAP_SIDE - 1)], right = CellColor(cx, cz, map->cell);
             assert(!memcmp(&shown, &right, sizeof right));
         }
     }
@@ -19,23 +21,19 @@ static void Check(int cellX, int cellZ) {
 
 int main(void) {
     LandSeed(1);
-    behind = true;
-    for (int i = 0; i < MAP_SIDE * MAP_SIDE; i++) shownCells[i / MAP_SIDE][i % MAP_SIDE].x = 1 << 30;
-    assert(Refresh(0, 0, MAP_SIDE * MAP_SIDE) == MAP_SIDE * MAP_SIDE);
-    Check(0, 0);
-    assert(Refresh(0, 0, 9999) == 0); // standing still costs nothing
-    assert(Refresh(-1, 0, 9999) == MAP_SIDE); // a step works out one new column
-    Check(-1, 0);
-    // Further than the limit allows at once: catches up over the next frames
-    int frames = 1;
-    while (Refresh(-9, 5, DOTS_PER_FRAME) == DOTS_PER_FRAME) frames++;
-    assert(frames > 1 && !behind);
-    Check(-9, 5);
+    for (int i = 0; i < 2; i++) {
+        Map *map = i ? &large : &small;
+        Check(map, 0, 0);
+        assert(!Refresh(map, (Vector3){1, 50, 1})); // standing still costs nothing
+        Check(map, -1, 0);                          // a step
+        Check(map, -170, 90);
+        Check(map, 90000, -70000);                  // somewhere else altogether
+    }
 
     int water = 0, trees = 0;
     for (int z = -64; z < 64; z++) {
         for (int x = -64; x < 64; x++) {
-            Color c = CellColor(x, z);
+            Color c = CellColor(x, z, PROP_CELL);
             bool wet = LandBed((x + 0.5f) * PROP_CELL, (z + 0.5f) * PROP_CELL) < 0;
             assert(wet == (c.b > c.g && c.g > c.r && c.b - c.r > 40)); // blue is water, and only water
             water += wet, trees += c.g > c.r + 15 && c.r < 80 && !wet;
@@ -44,7 +42,7 @@ int main(void) {
     assert(water > 100 && trees > 100);
     // Marks: near ones to scale, far ones on the rim in the right direction, east right and north up
     Vector3 eye = {1000, 5, -300};
-    Vector2 near = MarkOffset((Vector2){1000 + MAP_REACH / 2, -300}, eye), far = MarkOffset((Vector2){1000, -9000}, eye);
+    Vector2 near = MarkOffset((Vector2){1000 + small.reach / 2, -300}, eye, MAP_RADIUS, small.reach), far = MarkOffset((Vector2){1000, -9000}, eye, MAP_RADIUS, small.reach);
     assert(fabsf(near.x - MAP_RADIUS / 2) < 0.01f && near.y == 0);
     assert(far.x == 0 && fabsf(far.y + MAP_RADIUS) < 0.01f);
     MinimapMark(eye);
