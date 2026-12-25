@@ -199,6 +199,17 @@ Vector3 CloudsAt(Vector3 eye, const double drift[2]) {
     return (Vector3){(float)(x - floor(x)), (float)(z - floor(z)), eye.y};
 }
 
+// Looks from the sun towards the camera. Moving only by whole shadow pixels stops shadow edges crawling.
+// They are counted from a point close by: the sun always turns, and would sweep pixels counted from
+// the start of the world along the ground, faster the further away it is.
+static Matrix SunMatrix(Vector3 light, Vector3 eye) {
+    Matrix look = MatrixLookAt(Vector3Scale(light, SHADOW_DEPTH), Vector3Zero(), (Vector3){0, 1, 0});
+    double x = fmod(eye.x, 64), y = eye.y, z = fmod(eye.z, 64), pixel = 2.0 * SHADOW_RANGE / SHADOW_SIZE;
+    look.m12 += (float)fmod(look.m0 * x + look.m4 * y + look.m8 * z, pixel);
+    look.m13 += (float)fmod(look.m1 * x + look.m5 * y + look.m9 * z, pixel);
+    return MatrixMultiply(look, MatrixOrtho(-SHADOW_RANGE, SHADOW_RANGE, -SHADOW_RANGE, SHADOW_RANGE, 1, 2 * SHADOW_DEPTH));
+}
+
 void ShadingFrame(Vector3 eye) {
     frameTime = (float)GetTime();
     // Added up frame by frame, so a change of wind doesn't make the clouds jump
@@ -208,12 +219,7 @@ void ShadingFrame(Vector3 eye) {
     cloudsAt = CloudsAt(eye, cloudDrift);
     wrappedEye = (Vector2){fmodf(eye.x, EYE_WRAP), fmodf(eye.z, EYE_WRAP)};
 
-    // Look from the sun towards the camera. Moving only by whole shadow pixels stops shadow edges crawling.
-    Matrix look = MatrixLookAt(Vector3Scale(current.light, SHADOW_DEPTH), Vector3Zero(), (Vector3){0, 1, 0});
-    double pixel = 2.0 * SHADOW_RANGE / SHADOW_SIZE;
-    look.m12 += (float)fmod((double)look.m0 * eye.x + (double)look.m4 * eye.y + (double)look.m8 * eye.z, pixel);
-    look.m13 += (float)fmod((double)look.m1 * eye.x + (double)look.m5 * eye.y + (double)look.m9 * eye.z, pixel);
-    sunMvp = MatrixMultiply(look, MatrixOrtho(-SHADOW_RANGE, SHADOW_RANGE, -SHADOW_RANGE, SHADOW_RANGE, 1, 2 * SHADOW_DEPTH));
+    sunMvp = SunMatrix(current.light, eye);
 }
 
 static void BindTexture(int slot, unsigned int id, int location) {
