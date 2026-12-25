@@ -20,7 +20,7 @@ static struct { int x, z; } shownCells[MAP_SIDE][MAP_SIDE]; // which cell each d
 static int middleX, middleZ;
 static bool behind; // some dots still show old land
 static Texture2D mapTexture;
-_Static_assert(MAP_REACH / PROP_CELL + 2 <= MAP_SIDE / 2, "the rim must stay inside the dots");
+_Static_assert(2 * (MAP_REACH / PROP_CELL + 2) <= MAP_SIDE, "the rim must stay inside the dots");
 
 #define MARKS 16
 #define MARK_NEAR 25.0f // marking again within this many units removes the mark

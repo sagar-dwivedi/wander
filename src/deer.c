@@ -204,7 +204,8 @@ static float Escape(const Deer *d) {
     float away = atan2f(d->z - threat.z, d->x - threat.x);
     for (float reach = 7; reach >= 1.75f; reach /= 2) {
         for (int i = 0; i < 11; i++) {
-            float a = away + (i + 1) / 2 * (i % 2 ? 0.5f : -0.5f);
+            int wider = (i + 1) / 2; // 0, 1, 1, 2, 2 and so on: each angle to both sides
+            float a = away + wider * (i % 2 ? 0.5f : -0.5f);
             if (Open(d->x + cosf(a) * reach, d->z + sinf(a) * reach) && Open(d->x + cosf(a) * reach / 2, d->z + sinf(a) * reach / 2)) return a;
         }
     }
@@ -253,7 +254,8 @@ static void Live(Deer *d, Herd *herd, float seconds) {
         float speed = FLEE * d->run; // gathers itself for a moment
         bool moved = Move(d, speed, seconds);
         for (int i = 2; i < 12 && !moved; i++) { // something in the way: swerve at once
-            float swerve = i / 2 * (i % 2 ? 0.5f : -0.5f);
+            int wider = i / 2; // 1, 1, 2, 2 and so on: each angle to both sides
+            float swerve = wider * (i % 2 ? 0.5f : -0.5f);
             d->heading += swerve;
             if (!(moved = Move(d, speed, seconds))) d->heading -= swerve;
         }
