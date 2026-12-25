@@ -75,9 +75,10 @@ DeerNoise DeerListen(void) { return audible; }
 
 void DeerWind(float strength) { breeze = Vector2Scale((Vector2){0.82f, 0.57f}, fminf(strength, 1.5f)); } // as the grass leans
 
-// The way from the player to a deer, and how far that is
+// The way from the player to a deer, shorter the more it is below or above them, and how far that is
 static float Bearing(const Deer *d, Vector2 *towards) {
-    float dx = d->x - threat.x, dz = d->z - threat.z, far = hypotf(dx, dz);
+    float dx = d->x - threat.x, dz = d->z - threat.z;
+    float far = hypotf(hypotf(dx, dz), threat.y - LandBed(d->x, d->z) - EYES * d->size);
     *towards = far > 0 ? (Vector2){dx / far, dz / far} : (Vector2){0};
     return far;
 }

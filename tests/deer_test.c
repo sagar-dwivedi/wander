@@ -113,6 +113,17 @@ static void Heads(void) {
     }
 }
 
+// From high above, deer are far off and to neither side
+static void Overhead(void) {
+    Deer d = {.x = 100, .z = 100, .size = 1};
+    float ground = LandBed(d.x, d.z) + EYES;
+    Vector2 level, above;
+    threat.x = 90, threat.z = 100, threat.y = ground;
+    assert(fabsf(Bearing(&d, &level) - 10) < 0.001f && fabsf(level.x - 1) < 0.001f);
+    threat.y = ground + 60;
+    assert(fabsf(Bearing(&d, &above) - hypotf(10, 60)) < 0.001f && above.x > 0 && above.x < 0.2f);
+}
+
 // However steep the ground, the body stays over the hooves
 static void Balanced(void) {
     int steep = 0;
@@ -266,6 +277,7 @@ int main(void) {
     assert(lift == 0 && fabsf((WALK * 0.4f + ahead) - first) < 0.001f);
 
     Reactions();
+    Overhead();
     Balanced();
     Heads();
     Stalking();

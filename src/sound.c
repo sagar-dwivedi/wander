@@ -513,8 +513,8 @@ Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight) {
     static const float rings[] = {3, 10, 22, 40};
     for (int r = 0; r < 4 && water == 0; r++) {
         int wet = 0;
-        for (int a = 0; a < 8; a++) {
-            float x = cosf(a * PI / 4), z = sinf(a * PI / 4);
+        for (int a = 0; a < 16; a++) { // with fewer, small ponds and rivers slip between
+            float x = cosf(a * PI / 8), z = sinf(a * PI / 8);
             if (LandBed(eye.x + rings[r] * x, eye.z + rings[r] * z) >= 0) continue;
             waterFrom = Vector2Add(waterFrom, (Vector2){x, z});
             wet++;
@@ -589,7 +589,8 @@ static void Perch(Vector3 eye, Vector3 forward, bool look) {
             trees[i].taken = true, trees[i].bird++;
             distance = Vector3Distance(trees[i].at, eye);
         }
-        Vector2 towards = Vector2Normalize((Vector2){trees[i].at.x - eye.x, trees[i].at.z - eye.z});
+        // Over the whole distance, height too: one straight above or below is to neither side
+        Vector2 towards = Vector2Scale((Vector2){trees[i].at.x - eye.x, trees[i].at.z - eye.z}, 1 / fmaxf(distance, 0.01f));
         SoundPerch(i, trees[i].bird, trees[i].taken ? fminf(distance / BIRD_RANGE, 1) : -1, SideOf(towards, forward));
     }
 }

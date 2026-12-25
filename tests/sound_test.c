@@ -169,6 +169,9 @@ int main(void) {
         Perch(here, (Vector3){0, 0, 1}, true);
         assert(trees[i].at.x == tree.x && fabsf(atomic_load(&perches[i].side) + side) < 0.001f);
     }
+    Vector3 below = trees[0].at; // from high above, a bird is nearly in the middle
+    Perch((Vector3){below.x - 5, below.y + 40, below.z}, (Vector3){0, 0, -1}, false);
+    assert(fabsf(atomic_load(&perches[0].side) - 5 / hypotf(5, 40)) < 0.001f);
     Perch((Vector3){here.x + 500, here.y, here.z}, (Vector3){0, 0, -1}, false); // left behind
     for (int i = 0; i < SINGERS; i++) assert(!trees[i].taken && atomic_load(&perches[i].far) < 0);
 
