@@ -10,6 +10,7 @@
 #include "shading.h"
 #include "sound.h"
 #include "terrain.h"
+#include "text.h"
 #include "world.h"
 #include <math.h>
 
@@ -60,11 +61,11 @@ static float Through(float opening, float start, float length) {
 }
 
 static void DrawOpening(float opening) {
-    int width = GetScreenWidth(), height = GetScreenHeight(), left = (width - MeasureText("Wander", 80)) / 2, top = height / 2 - 40;
+    int width = GetScreenWidth(), height = GetScreenHeight();
     float title = 1 - Through(opening, HOLD_SECONDS + CLEAR_SECONDS, TITLE_SECONDS);
     DrawRectangle(0, 0, width, height, Fade((Color){18, 28, 34, 255}, 1 - Through(opening, HOLD_SECONDS, CLEAR_SECONDS)));
-    DrawText("Wander", left + 2, top + 2, 80, Fade(BLACK, title * 0.4f)); // stays readable on a bright sky
-    DrawText("Wander", left, top, 80, Fade(RAYWHITE, title));
+    TextCentered("Wander", width / 2.0f, height / 2.0f, 110, Fade(RAYWHITE, title));
+    TextShow();
 }
 
 static void ShowLoading(float done) {
@@ -102,13 +103,14 @@ int main(int count, char **arguments) {
     const unsigned int seed = 1; // change this number for a different world
     LandSeed(seed);
     Player player = PlayerSpawn();
+    TextLoad();
     WorldLoad(player.camera.position, ShowLoading);
     MinimapLoad(player.camera.position, seed);
     RainLoad();
     SoundLoad();
     bool muted = false;
 
-    bool showStats = false, headBob = true, mapOpen = false;
+    bool showStats = false, headBob = true, mapOpen = false, showHelp = false;
     float hour = 8; // morning
     float opening = 0; // seconds since the game appeared
     double played = 0; // game hours
@@ -122,6 +124,7 @@ int main(int count, char **arguments) {
         if (IsKeyPressed(KEY_B)) headBob = !headBob;
         if (IsKeyPressed(KEY_M)) muted = !muted;
         SetMasterVolume(muted ? 0 : Through(opening, HOLD_SECONDS, CLEAR_SECONDS)); // rises as the world appears
+        if (IsKeyPressed(KEY_H)) showHelp = !showHelp;
         if (IsKeyPressed(KEY_TAB)) mapOpen = !mapOpen;
         if (IsKeyPressed(KEY_P)) MinimapMark(player.camera.position);
         if (IsKeyPressed(KEY_F)) player.flying = !player.flying;
@@ -159,22 +162,20 @@ int main(int count, char **arguments) {
         ProfileState(Describe(&player, view, hour, weather, drawn));
         const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, Tab map, P mark, M mute, Esc quit"
                                          : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, Tab map, P mark, B head bob, M mute, Esc quit";
-        DrawText(help, 11, 11, 20, BLACK); // dark edge, readable by day and by night
-        DrawText(help, 10, 10, 20, RAYWHITE);
+        if (showHelp && !mapOpen) TextCentered(help, GetScreenWidth() / 2.0f, 125, 22, RAYWHITE);
         MinimapDraw(&player.camera, mapOpen);
+        CompassDraw(&player.camera);
         if (held >= 0) {
             const char *note = TextFormat("Weather held: %s (V for next)", weatherNames[held]);
-            DrawText(note, 11, showStats ? 86 : 36, 20, BLACK);
-            DrawText(note, 10, showStats ? 85 : 35, 20, RAYWHITE);
+            TextDraw(note, 10, showStats ? 60 : 10, 22, RAYWHITE);
         }
         if (showStats) {
-            const char *stats = TextFormat("%02d:%02d  x %.0f  z %.0f  %d chunks drawn", (int)hour, (int)(hour * 60) % 60, eye.x, eye.z, drawn);
-            DrawText(stats, 11, 36, 20, BLACK);
-            DrawText(stats, 10, 35, 20, RAYWHITE);
-            DrawFPS(10, 60);
+            const char *stats = TextFormat("%d fps\n%02d:%02d  x %.0f  z %.0f  %d chunks drawn", GetFPS(), (int)hour, (int)(hour * 60) % 60, eye.x, eye.z, drawn);
+            TextDraw(stats, 10, 10, 22, RAYWHITE);
         }
+        if (ProfileReport(IsKeyPressed(KEY_R))) TextDraw("Report saved", 10, GetScreenHeight() - 32, 22, RAYWHITE);
+        TextShow();
         if (opening < OPENING_SECONDS) DrawOpening(opening), opening += seconds;
-        if (ProfileReport(IsKeyPressed(KEY_R))) DrawText("Report saved", 10, GetScreenHeight() - 30, 20, RAYWHITE);
         ProfileStage(STAGE_WAIT);
         EndDrawing();
     }
@@ -184,6 +185,7 @@ int main(int count, char **arguments) {
     RainUnload();
     MinimapUnload();
     WorldUnload();
+    TextUnload();
     CloseWindow();
     return 0;
 }

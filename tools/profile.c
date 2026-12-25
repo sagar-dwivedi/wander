@@ -9,6 +9,7 @@
 #include "../src/profile.c"
 #include "../src/props.c"
 #include "../src/shading.c"
+#include "../src/text.c"
 #include "../src/terrain.c"
 #include "../src/weather.c"
 #include "../src/world.c"
@@ -74,6 +75,7 @@ static void Play(const Scene *scene) {
         EndMode3D();
         ProfileStage(STAGE_TEXT);
         MinimapDraw(&camera, false);
+        TextShow();
         ProfileStage(STAGE_WAIT);
         EndDrawing();
         finish(); // or the GPU would still be busy with this frame while the next is timed
@@ -118,6 +120,7 @@ int main(int argc, char **argv) {
     rlSetClipPlanes(0.3, VIEW_DISTANCE);
     SetRandomSeed(1);
     LandSeed(1);
+    TextLoad();
     WorldLoad((Vector3){0}, NULL);
     MinimapLoad((Vector3){0}, 1);
     RainLoad();
@@ -151,6 +154,7 @@ int main(int argc, char **argv) {
     RainUnload();
     MinimapUnload();
     WorldUnload();
+    TextUnload();
     CloseWindow();
     return 0;
 }

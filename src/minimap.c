@@ -3,6 +3,7 @@
 #include "props.h"
 #include "raymath.h"
 #include "rlgl.h"
+#include "text.h"
 #include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #define MAP_SIDE 256      // dots per side; must be a power of two
 #define MAP_RADIUS 90.0f  // on screen, of the small map
 #define MAP_MARGIN 20.0f
+#define MARK_COLOR (Color){255, 120, 40, 255}
 
 // The map wraps around as the land's chunks do: cell (x, z) always lives at dot
 // (x % MAP_SIDE, z % MAP_SIDE), so moving only works out what is new.
@@ -161,7 +163,7 @@ void MinimapDraw(const Camera3D *camera, bool open) {
     float radius = open ? 0.4f * fminf(GetScreenWidth(), GetScreenHeight()) : MAP_RADIUS;
     Vector2 middle = {GetScreenWidth() - MAP_MARGIN - radius, GetScreenHeight() - MAP_MARGIN - radius};
     if (open) middle = (Vector2){GetScreenWidth() / 2.0f, GetScreenHeight() / 2.0f};
-    int text = open ? 20 : 10; // size of the distances
+    int text = open ? 22 : 15; // size of the distances
     // Where the eye is in the wrapped texture, kept small so far from the origin stays sharp
     float span = (float)map->cell * MAP_SIDE, scale = map->reach / (radius * span);
     Vector2 at = {fmodf(eye.x, span) / span, fmodf(eye.z, span) / span};
@@ -183,14 +185,12 @@ void MinimapDraw(const Camera3D *camera, bool open) {
     for (int i = 0; i < markCount; i++) {
         Vector2 offset = MarkOffset(marks[i], eye, radius, map->reach), dot = Vector2Add(middle, offset);
         DrawCircleV(dot, 6, BLACK);
-        DrawCircleV(dot, 4.5f, (Color){255, 120, 40, 255});
+        DrawCircleV(dot, 4.5f, MARK_COLOR);
         float distance = Vector2Distance(marks[i], (Vector2){eye.x, eye.z});
         if (distance <= map->reach) continue;
         const char *label = TextFormat("%.0f", distance); // just inside the rim
         Vector2 inside = Vector2Add(middle, Vector2Scale(offset, open ? 0.9f : 0.72f));
-        int left = (int)inside.x - MeasureText(label, text) / 2, top = (int)inside.y - text / 2;
-        DrawText(label, left + 1, top + 1, text, BLACK);
-        DrawText(label, left, top, text, RAYWHITE);
+        TextCentered(label, inside.x, inside.y, (float)text, RAYWHITE);
     }
 
     // An arrow the way the player faces. The sun rises at +x, so north is -z: up on the map.
@@ -201,9 +201,45 @@ void MinimapDraw(const Camera3D *camera, bool open) {
         Vector2 wing = Vector2Scale(side, size * 0.55f);
         DrawTriangle(tip, Vector2Subtract(back, wing), Vector2Add(back, wing), edge ? BLACK : RAYWHITE);
     }
-    int x = (int)middle.x - MeasureText("N", 20) / 2, y = (int)(middle.y - radius) + 4;
-    DrawText("N", x + 1, y + 1, 20, BLACK);
-    DrawText("N", x, y, 20, RAYWHITE);
+    TextCentered("N", middle.x, middle.y - radius + 14, 22, RAYWHITE);
+}
+
+#define COMPASS_WIDTH 440
+#define COMPASS_TOP 14
+#define COMPASS_VIEW 70.0f // degrees it shows to each side
+
+// Where a direction goes along the compass, from -1 at its left end to 1 at its right. Those behind stay at the nearer end.
+static float CompassPlace(Vector2 way, Vector2 ahead) {
+    float right = ahead.x * way.y - ahead.y * way.x, forward = ahead.x * way.x + ahead.y * way.y;
+    return Clamp(atan2f(right, forward) * RAD2DEG / COMPASS_VIEW, -1, 1);
+}
+
+void CompassDraw(const Camera3D *camera) {
+    Vector2 eye = {camera->position.x, camera->position.z};
+    Vector2 ahead = {camera->target.x - eye.x, camera->target.z - eye.y};
+    const float middle = GetScreenWidth() / 2.0f, half = COMPASS_WIDTH / 2.0f;
+    static const char *names[] = {"E", "SE", "S", "SW", "W", "NW", "N", "NE"}; // clockwise from +x
+    for (int i = 0; i < 24; i++) { // every 15 degrees
+        float angle = i * PI / 12, place = CompassPlace((Vector2){cosf(angle), sinf(angle)}, ahead);
+        if (fabsf(place) == 1) continue;
+        Color color = Fade(RAYWHITE, fminf((1 - fabsf(place)) * 4, 1)); // fades out at both ends
+        float x = middle + place * half;
+        if (i % 3) DrawRectangle((int)x, COMPASS_TOP + 7, 2, 6, Fade(color, color.a / 255.0f * 0.6f));
+        else TextCentered(names[i / 3], x, COMPASS_TOP + 10, i % 6 ? 16 : 25, color);
+    }
+
+    int facing = -1; // the mark nearest to straight ahead gets its distance written
+    float nearest = 1;
+    for (int i = 0; i < markCount; i++) {
+        float place = CompassPlace(Vector2Subtract(marks[i], eye), ahead);
+        Vector2 dot = {middle + place * half, COMPASS_TOP + 30};
+        DrawCircleV(dot, 6, BLACK);
+        DrawCircleV(dot, 4.5f, MARK_COLOR);
+        if (fabsf(place) < nearest) nearest = fabsf(place), facing = i;
+    }
+    if (facing < 0) return;
+    float x = middle + CompassPlace(Vector2Subtract(marks[facing], eye), ahead) * half;
+    TextCentered(TextFormat("%.0f", Vector2Distance(marks[facing], eye)), x, COMPASS_TOP + 47, 16, RAYWHITE);
 }
 
 void MinimapUnload(void) {

@@ -144,6 +144,7 @@ static const char *fragmentShader =
     "    vec4 fine = texture(noise, at / 4.0), mid = texture(noise, at / 32.0);\n"
     "    vec3 c = vec3(0.20, 0.158, 0.095) * (0.55 + 0.9 * fine.g) * mix(1.15, 0.6, smoothstep(0.45, 0.75, mid.g) * smoothstep(0.1, 0.8, depth));\n" // silt lies in patches
     "    vec2 cell = floor(at * 2.0), within = at * 2.0 - cell - 0.5;\n"
+    "    cell = mod(cell, " TO_STRING(EYE_WRAP) ".0 * 2.0);\n" // the same stones on both sides of where the eye's position wraps
     "    float pick = hash(vec3(cell, 5.0)), size = 0.14 + 0.24 * hash(vec3(cell, 9.0));\n"
     "    vec2 off = (vec2(hash(vec3(cell, 13.0)), hash(vec3(cell, 17.0))) - 0.5) * (1.0 - 2.0 * size);\n"
     "    float r = length((within - off) * vec2(1.0, 1.25)) / size + (fine.r - 0.5) * 0.5;\n"

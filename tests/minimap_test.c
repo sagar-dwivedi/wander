@@ -3,6 +3,7 @@
 #include "../src/noise.c"
 #include "../src/props.c"
 #include "../src/shading.c"
+#include "../src/text.c"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -45,6 +46,11 @@ int main(void) {
     Vector2 near = MarkOffset((Vector2){1000 + small.reach / 2, -300}, eye, MAP_RADIUS, small.reach), far = MarkOffset((Vector2){1000, -9000}, eye, MAP_RADIUS, small.reach);
     assert(fabsf(near.x - MAP_RADIUS / 2) < 0.01f && near.y == 0);
     assert(far.x == 0 && fabsf(far.y + MAP_RADIUS) < 0.01f);
+    // The compass: facing north, east is to the right, west to the left, and what lies behind stays at an end
+    Vector2 north = {0, -10};
+    assert(fabsf(CompassPlace((Vector2){0, -500}, north)) < 0.001f);
+    assert(fabsf(CompassPlace((Vector2){7, -7}, north) - 45 / COMPASS_VIEW) < 0.001f);
+    assert(CompassPlace((Vector2){3, 0}, north) == 1 && CompassPlace((Vector2){-3, 0}, north) == -1 && fabsf(CompassPlace((Vector2){0, 9}, north)) == 1);
     MinimapMark(eye);
     assert(markCount == 1);
     MinimapMark((Vector3){1010, 90, -300}); // close by: removes it, whatever the height

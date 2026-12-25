@@ -6,7 +6,6 @@
 #include <stddef.h>
 
 #define SHADOW_SIZE 2048 // pixels per side
-#define EYE_WRAP 4096.0f // every texture repeats a whole number of times in this distance
 
 static Daylight current;
 static Weather sky = {.wind = 1};

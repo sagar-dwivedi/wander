@@ -11,6 +11,10 @@
 
 #define STRING(...) #__VA_ARGS__
 #define TO_STRING(...) STRING(__VA_ARGS__)
+
+// Shaders get the eye's position wrapped at this distance, which every texture repeats a whole
+// number of times in. Anything else that depends on the place must repeat in it too.
+#define EYE_WRAP 4096
 #define SHADOW_RANGE 120 // units around the camera that have shadows
 #define FOG_DISTANCE 180 // how far can be seen in thick fog
 #define CLOUD_HEIGHT 250 // the layer the clouds float in
