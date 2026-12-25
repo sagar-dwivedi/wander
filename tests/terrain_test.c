@@ -281,6 +281,61 @@ static void Progress(float done) {
     loaded = done;
 }
 
+// Average brightness of what's drawn in part of the window's height and the middle of its width, leaving out what's still black
+static float Brightness(const unsigned char *pixels, float from, float to, float across) {
+    int width = GetRenderWidth(), height = GetRenderHeight(), count = 0;
+    float sum = 0;
+    for (int i = (int)(from * height) * width; i < (int)(to * height) * width; i++) {
+        const unsigned char *p = pixels + 4 * i;
+        if (p[0] + p[1] + p[2] == 0 || fabsf(i % width - width / 2.0f) > across * width / 2) continue;
+        sum += p[0] + p[1] + p[2];
+        count++;
+    }
+    assert(count > 20);
+    return sum / count;
+}
+
+// Draws only the grass or only the land and water, with nothing casting shadows
+static unsigned char *DrawAlone(Vector3 eye, Vector3 direction, float fovy, bool grass) {
+    Camera3D camera = {.target = direction, .up = {0, 1, 0}, .fovy = fovy};
+    BeginMode3D(camera);
+    Matrix mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+    ShadingFrame(eye);
+    ShadowBegin();
+    ShadowEnd();
+    MirrorBegin(mvp, eye.y);
+    MirrorEnd();
+    rlClearColor(0, 0, 0, 255);
+    rlClearScreenBuffers();
+    if (grass) TerrainDrawGrass(mvp, eye);
+    else TerrainDraw(mvp, eye, false);
+    rlDisableVertexArray();
+    rlDisableShader();
+    EndMode3D();
+    return rlReadScreenPixels(GetRenderWidth(), GetRenderHeight());
+}
+
+static void TestLight(void) {
+    ShadingSetWeather((Weather){0}); // no wind, so the water is flat
+    // Pebbles on a beach, by the morning sun in the east: we see their dark sides looking east, and their bright sides looking west
+    Vector3 beach = {-2000, LandHeight(-2000, -2660) + 1, -2660};
+    UpdateUntilLoaded(beach, true);
+    ShadingSetHour(8);
+    unsigned char *east = DrawAlone(beach, (Vector3){1, -0.6f, 0.4f}, 30, true), *west = DrawAlone(beach, (Vector3){-1, -0.6f, -0.4f}, 30, true);
+    assert(Brightness(west, 0, 1, 1) > 1.5f * Brightness(east, 0, 1, 1));
+    MemFree(east);
+    MemFree(west);
+
+    // The low sun's glitter on still water is straight below it, as far down as the sun is up. Not 5 degrees lower
+    Vector3 lake = {1760, 2, -2600};
+    UpdateUntilLoaded(lake, true);
+    ShadingSetHour(6.13f);
+    Vector3 sun = DaylightAt(6.13f).sun;
+    unsigned char *water = DrawAlone(lake, (Vector3){sun.x, -sun.y, sun.z}, 16, false);
+    assert(Brightness(water, 0.5f, 0.6f, 0.1f) > 1.25f * Brightness(water, 0.9f, 1, 0.1f));
+    MemFree(water);
+}
+
 static void TestLoading(void) {
     SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_WINDOW_HIDDEN);
@@ -332,6 +387,7 @@ static void TestLoading(void) {
     assert(usual.cpu[STAGE_LAND] > 0 && usual.cpu[STAGE_SOUND] == 0 && usual.cpu[STAGE_TEXT] < 2 && usual.length > 2);
     assert(usual.triangles[STAGE_LAND] > 10 && usual.triangles[STAGE_LAND] < 1000 && usual.triangles[STAGE_SOUND] == 0);
     ProfileStop();
+    TestLight();
 
     WorldUnload();
     CloseWindow();

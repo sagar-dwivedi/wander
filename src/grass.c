@@ -147,7 +147,7 @@ static const char *grassFragmentShader =
     SHADE_GLSL
     "void main() {\n"
     "    vec3 normal = normalize(ground);\n" // lit like the land, so grass and ground blend together
-    "    if (stone > 0.5) normal = faceNormal(position);\n"
+    "    if (stone > 0.5) normal = normalize(cross(dFdx(position), dFdy(position)));\n" // thin faces, seen from both sides: the side in view
     "    float sun = sunShare(position, normal);\n"
     "    vec3 light = lightOn(normal, sun);\n"
     "    if (stone < 0.5) {\n"
