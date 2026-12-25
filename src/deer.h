@@ -7,6 +7,7 @@
 // from the map, like the trees; only those near the camera are simulated.
 
 void DeerUpdate(Vector3 eye, float seconds); // call every frame
+void DeerWind(float strength);               // it carries the player's smell; none until this is called
 
 // What can be heard of them from where the player stands. Directions are in world x and z.
 typedef struct {

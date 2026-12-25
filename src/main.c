@@ -139,6 +139,7 @@ int main(int count, char **arguments) {
         Weather ground = weather;
         ground.wet *= 1 - SnowShare(player.camera.position.y); // snow doesn't soak it
         ShadingSetWeather(ground);
+        DeerWind(ground.wind);
         ShadingSetHour(hour);
         ProfileStage(STAGE_SOUND);
         SoundUpdate(&player, GetFrameTime(), DaylightAt(hour).sun.y, weather);

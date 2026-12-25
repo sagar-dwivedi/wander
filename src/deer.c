@@ -26,6 +26,8 @@
 #define SEES 30.0f
 #define HEARS 10.0f          // the blind spot behind: 60 degrees
 #define PER_SPEED 3.5f       // extra distance for each unit a second the player moves
+#define SMELLS 12.0f         // extra straight downwind of them, in a clear day's breeze
+#define EYES 1.3f            // how high a grown deer's are
 #define BOLT 0.6f            // runs when they come this share of that distance
 
 typedef enum { GRAZE, LOOK, STROLL, WATCH, FLEEING } Mood;
@@ -61,10 +63,13 @@ static float Roll(unsigned int *state) { // xorshift, 0 to 1
 }
 
 // The player, as the deer sense them
-static struct { float x, z, height, speed; } threat;
+static struct { float x, y, z, height, speed; } threat;
+static Vector2 breeze; // the way it blows; longer when stronger
 static DeerNoise audible;
 
 DeerNoise DeerListen(void) { return audible; }
+
+void DeerWind(float strength) { breeze = Vector2Scale((Vector2){0.82f, 0.57f}, fminf(strength, 1.5f)); } // as the grass leans
 
 // The way from the player to a deer, and how far that is
 static float Bearing(const Deer *d, Vector2 *towards) {
@@ -170,12 +175,27 @@ static void Decide(Deer *d) {
 
 static float Ease(float from, float to, float rate, float seconds) { return from + (to - from) * (1 - expf(-rate * seconds)); }
 
+// Whether the land rises above the line from this deer's eyes to the player's
+static bool BehindHill(const Deer *d, float flat) {
+    float from = LandBed(d->x, d->z) + EYES * d->size;
+    int steps = (int)(flat / 2);
+    for (int i = 1; i < steps; i++) {
+        float t = (float)i / steps;
+        if (LandBed(Lerp(d->x, threat.x, t), Lerp(d->z, threat.z, t)) > Lerp(from, threat.y, t)) return true;
+    }
+    return false;
+}
+
 // How near the player is, and how near they may come before this deer notices
 static float Sense(const Deer *d, float *notice) {
     float dx = threat.x - d->x, dz = threat.z - d->z, flat = hypotf(dx, dz);
     bool seen = cosf(d->heading) * dx + sinf(d->heading) * dz > -0.866f * flat; // a dot product: all but 60 degrees behind
-    *notice = (seen ? SEES : HEARS) + PER_SPEED * fminf(threat.speed, 16);
-    return hypotf(flat, threat.height);
+    float downwind = flat > 0 ? -(breeze.x * dx + breeze.y * dz) / flat : 0; // how much of the wind blows from them to here
+    float extra = PER_SPEED * fminf(threat.speed, 16) + SMELLS * fmaxf(downwind, 0), distance = hypotf(flat, threat.height);
+    // Looking for hills is the slow part, so only when seeing them would matter: 20 more is still "not safe yet"
+    if (seen && distance < SEES + extra + 20) seen = !BehindHill(d, flat);
+    *notice = (seen ? SEES : HEARS) + extra;
+    return distance;
 }
 
 // One bolts, and the rest of the herd follows a moment later
@@ -293,7 +313,7 @@ void DeerUpdate(Vector3 eye, float seconds) {
     static Vector3 last;
     float moved = hypotf(eye.x - last.x, eye.z - last.z);
     last = eye;
-    threat.x = eye.x, threat.z = eye.z;
+    threat.x = eye.x, threat.y = eye.y, threat.z = eye.z;
     threat.height = fmaxf(eye.y - LandHeight(eye.x, eye.z) - 2, 0); // flying high is no danger
     threat.speed = seconds > 0 && moved < 20 ? moved / seconds : 0; // a big jump is not movement
 

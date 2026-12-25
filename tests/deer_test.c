@@ -71,6 +71,47 @@ static void Reactions(void) {
 
 }
 
+// The mood of a deer with no herd, when someone stands still this far to its east
+static Mood Alone(float x, float z, float distance, bool behind) {
+    Vector3 eye = Standing(x + distance, z);
+    DeerUpdate(eye, 0);
+    DeerUpdate(eye, 1 / 60.0f); // standing still
+    Herd herd = {.count = 1, .homeX = x, .homeZ = z, .deer = {{.x = x, .z = z, .heading = behind ? PI : 0, .size = 1, .left = 9, .random = 1}}};
+    Live(&herd.deer[0], &herd, 1 / 60.0f);
+    return herd.deer[0].mood;
+}
+
+// Smell reaches deer downwind, even those facing away; hills hide the player from sight
+static void Stalking(void) {
+    Fresh();
+    Herd *near;
+    Deer *d = Subject(&near);
+    float atX = d->x, atZ = d->z;
+    assert(Alone(atX, atZ, 14, true) < WATCH);
+    DeerWind(-1); // from the east, where the player stands
+    assert(Alone(atX, atZ, 14, true) == WATCH);
+    DeerWind(1); // away from the deer: no help to it, and no hindrance
+    assert(Alone(atX, atZ, 14, true) < WATCH && Alone(atX, atZ, 25, false) == WATCH);
+    DeerWind(0);
+
+    int hills = 0, open = 0;
+    for (float x = -4000; x < 4000; x += 20) { // the land near the start is too gentle to hide anyone this close
+        for (float z = -4000; z < 4000; z += 50) {
+            float top = -INFINITY, a = LandBed(x, z), b = LandBed(x + 24, z);
+            if (!Open(x, z) || b < 0) continue;
+            for (int i = 1; i < 24; i++) top = fmaxf(top, LandBed(x + i, z));
+            bool hill = top > fmaxf(a, b) + 3, flat = top < fminf(a, b) + 0.5f;
+            if (!hill && !flat) continue;
+            Mood mood = Alone(x, z, 24, false);
+            assert(hill ? mood < WATCH : mood == WATCH);
+            if (hill) hills++;
+            else open++;
+        }
+    }
+    printf("hidden behind %d hills, seen in %d open places\n", hills, open);
+    assert(hills > 5 && open > 5);
+}
+
 // Chased from every side, nearly all get well away, on open ground, then settle.
 // Each side starts afresh, so each has a process of its own: one after another takes a minute.
 static void Chases(void) {
@@ -177,6 +218,7 @@ int main(void) {
     assert(lift == 0 && fabsf((WALK * 0.4f + ahead) - first) < 0.001f);
 
     Reactions();
+    Stalking();
     Chases();
 
     // A herd that fled far is not replaced by a new one at its old home, nor dropped while near
