@@ -30,7 +30,7 @@ static Player StandWhere(float least, float most) {
     for (int i = 0; i < 4000000; i++) {
         float x = (i % 2000) * 3.0f - 3000, z = (float)(i / 2000) * 3.0f - 3000;
         float s = Vector2Length(Slope(x, z));
-        if (LandBed(x, z) < 6 || s < least || s > most) continue;
+        if (LandBed(x, z) < 6 || s < least || s > most || Firmness(x, z) < 1) continue;
         bool clear = true;
         for (int dz = -12; dz <= 12 && clear; dz += 2)
             for (int dx = -12; dx <= 12 && clear; dx += 2) {
@@ -105,6 +105,84 @@ static void WalkingFeel(void) {
     assert(Feet(&p) < height - 0.5f);
 }
 
+// How far the head is from where it would be if it didn't bob
+static Vector3 Bob(const Player *p) { return Vector3Subtract(PlayerView(p).position, p->camera.position); }
+
+// Stopping or jumping partway through a step lets the bob fade, rather than snapping it somewhere else
+static void TestBobNeverJumps(void) {
+    float worst = 0;
+    Player flat = StandWhere(0, 0.04f);
+    for (int way = 0; way < 4; way++)
+        for (int k = 0; k < 40; k++) { // at many points in the step
+            Player p = flat;
+            PlayerInput go = {.move = {1, 0, 0}, .fast = way & 1};
+            Hold(&p, go, 1 + k / 60.0f);
+            PlayerInput then = way & 2 ? go : (PlayerInput){0};
+            then.jump = way & 2;
+            for (int i = 0; i < 40; i++) { // still in the air at the end
+                Vector3 before = Bob(&p);
+                PlayerUpdate(&p, then, 1 / 60.0f);
+                worst = fmaxf(worst, Vector3Distance(before, Bob(&p)));
+            }
+        }
+    printf("stopping and jumping: the bob moves %.3f in one frame at most\n", worst);
+    assert(worst < 0.04f);
+}
+
+// The furthest the knees bend after falling from a height
+static float DipAfter(Player p, float height, float seconds) {
+    float deepest = 0;
+    Raise(&p.camera, height);
+    p.grounded = false;
+    for (float t = 0; t < 5; t += seconds) PlayerUpdate(&p, (PlayerInput){0}, seconds), deepest = fmaxf(deepest, p.dip);
+    assert(p.grounded && p.dip < 0.001f); // and straighten again
+    return deepest;
+}
+
+static float SpeedOf(Player p, PlayerInput input) {
+    Hold(&p, input, 1);
+    return Vector2Length(p.velocity);
+}
+
+static void TestBody(void) {
+    Player flat = StandWhere(0, 0.04f);
+    float step = DipAfter(flat, 0.4f, 1 / 120.0f), jump = DipAfter(flat, 1.84f, 1 / 120.0f), cliff = DipAfter(flat, 60, 1 / 120.0f);
+    printf("knees bend %.2f off a step, %.2f from a jump, %.2f off a cliff\n", step, jump, cliff);
+    assert(step < jump && jump > 0.08f && jump < 0.16f && jump < cliff && cliff < 0.45f);
+    assert(fabsf(DipAfter(flat, 1.84f, 1 / 30.0f) - DipAfter(flat, 1.84f, 1 / 240.0f)) < 0.02f);
+
+    // Forwards is fastest, and only forwards can be run
+    float ahead = SpeedOf(flat, (PlayerInput){.move = {1, 0, 0}}), side = SpeedOf(flat, (PlayerInput){.move = {0, 1, 0}});
+    float back = SpeedOf(flat, (PlayerInput){.move = {-1, 0, 0}});
+    assert(back < side * 0.9f && side < ahead * 0.9f);
+    assert(fabsf(SpeedOf(flat, (PlayerInput){.move = {-1, 0, 0}, .fast = true}) - back) < 0.01f);
+    assert(SpeedOf(flat, (PlayerInput){.move = {1, 0, 0}, .fast = true}) > ahead * 2);
+
+    // Soft ground is slower
+    int soft[2] = {0};
+    for (int i = 0; i < 40000; i++) {
+        float x = (i % 200) * 61.0f - 6000, z = (float)(i / 200) * 61.0f - 6000;
+        LandKind kind = LandKindAt(x, z);
+        if ((kind != LAND_SNOW && kind != LAND_SAND) || PropsGround(x, z) > LandBed(x, z)) continue;
+        assert(Firmness(x, z) < 1);
+        soft[kind == LAND_SNOW]++;
+    }
+    assert(soft[0] > 0 && soft[1] > 0 && Firmness(flat.camera.position.x, flat.camera.position.z) == 1);
+
+    // A sprint leaves the player out of breath, a stroll doesn't, and rest brings it back
+    Player p = flat;
+    for (int i = 0; i < 120 * 12; i++) Tire(&p, 1, 1 / 120.0f);
+    assert(p.effort > 0.8f);
+    Hold(&p, (PlayerInput){0}, 15);
+    assert(p.effort < 0.2f);
+    p = flat;
+    Hold(&p, (PlayerInput){.move = {1, 0, 0}, .fast = true}, 1);
+    assert(p.effort > 0.05f);
+    p = flat;
+    Hold(&p, (PlayerInput){.move = {1, 0, 0}}, 1);
+    assert(p.effort < 0.02f);
+}
+
 // How far a running jump goes when the keys are let go at take-off
 static float JumpLength(Player p, float seconds) {
     float x = p.camera.position.x;
@@ -172,7 +250,7 @@ static void TestViewInsideBody(void) {
     for (int i = 0; i < 20000; i++) {
         float yaw = i * 0.7f, pitch = sinf(i * 0.13f) * 1.5f, distance = NEAR_DISTANCE;
         Player p = {.camera = {.target = {cosf(yaw) * cosf(pitch), sinf(pitch), sinf(yaw) * cosf(pitch)}, .up = {0, 1, 0}, .fovy = 60},
-                    .velocity = {i % 2 ? RUN_SPEED : 0, 0}, .swing = i % 2 ? 1.5f : 0, .stride = i % 7 / 7.0f, .steps = i % 3};
+                    .velocity = {i % 2 ? RUN_SPEED : 0, 0}, .swing = i % 2 ? 1.5f : 0, .dip = i % 5 * 0.1f, .stride = i % 7 / 7.0f, .steps = i % 3};
         Camera3D view = PlayerView(&p);
         Vector3 ahead = Vector3Normalize(Vector3Subtract(view.target, view.position));
         Vector3 right = Vector3Normalize(Vector3CrossProduct(ahead, view.up)), up = Vector3CrossProduct(right, ahead);
@@ -200,6 +278,8 @@ int main(void) {
     assert(fabsf(JumpHeight(1 / 30.0f) - expected) < 0.05f);
 
     WalkingFeel();
+    TestBobNeverJumps();
+    TestBody();
     TestJumps();
     NoJolts();
 
@@ -229,13 +309,13 @@ int main(void) {
 
     // Jumps while running up steep hills aren't cut short by the slope
     int uphill = 0;
-    for (int i = 0; i < 20000; i++) {
+    for (int i = 0; i < 60000; i++) {
         Player before = p;
         PlayerInput run = {.move = {1, 1, 0}, .fast = true};
         PlayerUpdate(&p, run, 1 / 60.0f);
         if (!p.grounded) continue;
         Vector2 slope = Slope(p.camera.position.x, p.camera.position.z); // where the jump starts
-        if (Feet(&before) < 1 || Feet(&p) - Feet(&before) < 0.1f || Vector2Length(slope) > SLIDE_SLOPE) continue; // only steep, dry climbs
+        if (Feet(&before) < 1 || Feet(&p) - Feet(&before) < 0.05f || Vector2Length(slope) > SLIDE_SLOPE) continue; // only steep, dry climbs
         uphill++;
         Player jumper = p;
         run.jump = true;

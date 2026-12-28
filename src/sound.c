@@ -12,7 +12,7 @@
 
 enum { WIND, WATER, BIRDS, LEAVES, INSECTS, RAIN, LEVELS };
 
-static _Atomic float wanted[LEVELS], stepLoudness, waterSideWanted;
+static _Atomic float wanted[LEVELS], stepLoudness, stepSide, waterSideWanted, breathEffort;
 static atomic_int stepGround;
 static atomic_uint stepCount;
 static _Atomic float snortLoudness, snortSide, hoofLoudness, hoofSide;
@@ -29,11 +29,14 @@ void SoundSetAmbience(Ambience a) {
     atomic_store(&waterSideWanted, a.waterSide);
 }
 
-void SoundStep(Ground ground, float loudness) {
+void SoundStep(Ground ground, float loudness, float side) {
     atomic_store(&stepGround, ground);
     atomic_store(&stepLoudness, loudness);
+    atomic_store(&stepSide, side);
     atomic_fetch_add(&stepCount, 1);
 }
+
+void SoundBreath(float effort) { atomic_store(&breathEffort, effort); }
 
 void SoundSnort(float loudness, float side) {
     atomic_store(&snortLoudness, loudness);
@@ -227,10 +230,12 @@ static struct {
     Foot feet[2]; // heel, then toe a moment later
     Grain grains[GRAINS];
     int nextGrain;
+    float side;
 } steps;
 
 static void NewStep(void) {
     steps.ground = atomic_load(&stepGround);
+    steps.side = atomic_load(&stepSide);
     float level = atomic_load(&stepLoudness) * Between(0.8f, 1.2f); // no two alike
     steps.feet[0] = (Foot){.level = level};
     steps.feet[1] = (Foot){.level = level * 0.65f, .time = -Between(0.06f, 0.11f)};
@@ -272,6 +277,28 @@ static float Footstep(void) {
         g->level *= g->fade;
     }
     return v;
+}
+
+// --- Breath -----------------------------------------------------------------
+
+#define BREATH_FROM 0.15f // no sound below this much effort
+
+static struct { float effort, phase; Filter mouth, throat; } breath;
+
+static float Breath(float to) {
+    breath.effort += (to - breath.effort) * 2.0f / SOUND_RATE;
+    float loud = SmoothStep(BREATH_FROM, 1, breath.effort);
+    if (loud <= 0) return 0;
+    breath.phase += (0.25f + 0.5f * breath.effort) / SOUND_RATE; // breaths a second
+    if (breath.phase >= 1) breath.phase -= 1;
+    // In for the first part, then out: longer, lower and louder, with a short rest after each
+    float in = breath.phase / 0.36f, out = (breath.phase - 0.42f) / 0.48f, shape = 0;
+    bool inward = in < 1;
+    if (inward) shape = sinf(PI * in) * 0.6f;
+    else if (out > 0 && out < 1) shape = sinf(PI * sqrtf(out)); // rushes out, then trails off
+    float air = Hiss();
+    float v = BandPass(&breath.mouth, air, inward ? 1900 : 1150, 0.8f) + BandPass(&breath.throat, air, inward ? 900 : 480, 0.9f) * 0.8f;
+    return v * shape * shape * loud * 0.09f;
 }
 
 // --- Deer -------------------------------------------------------------------
@@ -369,6 +396,7 @@ void SoundRender(float *stereo, unsigned int frames) {
     float sideTo = atomic_load(&waterSideWanted);
     unsigned int heard = atomic_load(&stepCount);
     if (heard != steps.heard) steps.heard = heard, NewStep();
+    float effortTo = atomic_load(&breathEffort);
     unsigned int snorts = atomic_load(&snortCount);
     if (snorts != snort.heard) {
         snort.heard = snorts, snort.time = 0, snort.thudPhase = 0;
@@ -460,8 +488,11 @@ void SoundRender(float *stereo, unsigned int frames) {
         }
 
         float step = Footstep();
-        out[0] += step, out[1] += step;
+        out[0] += step * (1 - 0.25f * steps.side), out[1] += step * (1 + 0.25f * steps.side);
         send += step * stepSounds[steps.ground].echo;
+
+        float air = Breath(effortTo);
+        out[0] += air, out[1] += air;
 
         float blow = Snort();
         out[0] += blow * (1 - 0.7f * fmaxf(snort.side, 0)), out[1] += blow * (1 - 0.7f * fmaxf(-snort.side, 0));
@@ -642,6 +673,7 @@ void SoundUpdate(const Player *player, float seconds, float sunHeight, Weather w
     heard.birds *= 1 - 0.8f * falling;
     heard.insects *= 1 - falling;
     SoundSetAmbience(heard);
+    SoundBreath(player->effort);
 
     bool stepped = player->steps != stepsHeard;
     stepsHeard = player->steps;
@@ -651,8 +683,9 @@ void SoundUpdate(const Player *player, float seconds, float sunHeight, Weather w
     }
     bool landed = !wasGrounded;
     wasGrounded = true;
-    bool running = speed > 10;
-    if (landed || stepped) {
-        SoundStep(SoundGroundAt(at.x, at.z), landed ? 1.6f : running ? 1.0f : 0.65f);
+    if (landed) { // on both feet, louder from higher
+        SoundStep(SoundGroundAt(at.x, at.z), Clamp(0.5f + 0.12f * player->impact, 0.5f, 2.2f), 0);
+    } else if (stepped) { // swing follows the pace: 1 at a walk, 1.5 at a run
+        SoundStep(SoundGroundAt(at.x, at.z), fmaxf(0.7f * player->swing - 0.05f, 0.25f), player->steps & 1 ? -1 : 1);
     }
 }

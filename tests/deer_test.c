@@ -52,7 +52,7 @@ static void Reactions(void) {
     float watched = 0, bolted = 0;
     unsigned int alarms = DeerListen().alarms;
     assert(DeerListen().hoofLoud == 0);
-    for (float gap = 80; gap > 5 && !bolted; gap -= 7 / 60.0f) {
+    for (float gap = 80; gap > 5 && !bolted; gap -= 3.5f / 60) { // at the player's walk
         d->heading = 0;
         DeerUpdate(Standing(d->x + gap, d->z), 1 / 60.0f);
         if (!watched && d->mood == WATCH) {

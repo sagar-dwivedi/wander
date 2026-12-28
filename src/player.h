@@ -14,7 +14,10 @@ typedef struct {
     bool grounded;   // standing, or floating in water
     Vector2 velocity;     // on foot, in world x and z
     float stride, swing;  // how far through this step, 0 to 1; how much the head bobs, 0 to 1
-    unsigned int steps;   // footsteps taken
+    unsigned int steps;   // footsteps taken; the right foot lands on even ones
+    float impact;         // how fast the player was falling when they last landed
+    float dip, dipSpeed;  // how far bent knees have lowered the head since, and how fast
+    float effort;         // how out of breath, 0 to 1
 } Player;
 
 typedef struct {

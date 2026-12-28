@@ -26,15 +26,45 @@ static float Loudness(float seconds) {
     return (float)(sum / (blocks * 882.0));
 }
 
+// How much louder the right ear is than the left, as a ratio
+static float RightOverLeft(float seconds) {
+    static float buffer[2 * SOUND_RATE];
+    int frames = (int)(seconds * SOUND_RATE);
+    float ear[2] = {0};
+    SoundRender(buffer, frames);
+    for (int i = 0; i < 2 * frames; i++) ear[i & 1] += fabsf(buffer[i]);
+    return ear[1] / ear[0];
+}
+
 int main(void) {
     assert(Loudness(1) == 0); // silent until something happens
 
     for (int g = 0; g < GROUND_KINDS; g++) {
-        SoundStep((Ground)g, 1);
+        SoundStep((Ground)g, 1, 0);
         assert(Loudness(0.1f) > 0.002f); // every kind of ground can be heard
         Loudness(2);
         assert(Loudness(0.2f) < 0.0002f); // and each step, with its echo, dies away
     }
+
+    for (int side = -1; side <= 1; side++) { // each foot on its own side, and landing in the middle
+        SoundStep(GROUND_GRASS, 1, side);
+        float ratio = RightOverLeft(0.1f);
+        assert(side < 0 ? ratio < 0.8f : side > 0 ? ratio > 1.25f : fabsf(ratio - 1) < 0.1f);
+        Loudness(2);
+    }
+
+    // Breath is heard after hard work, and not at all at rest
+    SoundBreath(1);
+    Loudness(3);
+    float panting = Loudness(4);
+    SoundBreath(0.5f);
+    Loudness(3);
+    float recovering = Loudness(6);
+    printf("breath: %.4f panting, %.4f recovering\n", panting, recovering);
+    assert(panting > 0.002f && recovering < panting * 0.8f && recovering > 0);
+    SoundBreath(0);
+    Loudness(4);
+    assert(Loudness(1) < 0.0002f);
 
     SoundSetAmbience((Ambience){.wind = 1});
     Loudness(2);

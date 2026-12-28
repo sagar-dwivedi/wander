@@ -5,7 +5,7 @@
 #include "player.h"
 #include "weather.h"
 
-// Wind, rain, water, birds, deer and footsteps, all generated while playing: there are no sound files.
+// Wind, rain, water, birds, deer, footsteps and breath, all generated while playing: there are no sound files.
 
 #define SOUND_RATE 44100
 
@@ -26,7 +26,8 @@ void SoundAnimals(DeerNoise deer, const Camera3D *listener);           // and th
 Ground SoundGroundAt(float x, float z);
 Ambience SoundAmbience(Vector3 eye, float speed, float sunHeight); // sunHeight: y of the direction to the sun
 void SoundSetAmbience(Ambience ambience);
-void SoundStep(Ground ground, float loudness);
+void SoundStep(Ground ground, float loudness, float side); // side as in Ambience
+void SoundBreath(float effort); // how out of breath the player is, 0 to 1
 void SoundSnort(float loudness, float side);  // a deer's stamp and snort; side as in Ambience
 void SoundHooves(float loudness, float side); // running hooves, until set to 0
 // Where a bird sits: far from 0 (close) to 1 (faint), below 0 for none. A new number is a new bird.

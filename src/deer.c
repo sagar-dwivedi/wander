@@ -25,7 +25,7 @@
 // How far off a deer notices someone: farther if it can see them, and if they make noise
 #define SEES 30.0f
 #define HEARS 10.0f          // the blind spot behind: 60 degrees
-#define PER_SPEED 3.5f       // extra distance for each unit a second the player moves
+#define PER_SPEED 7.0f       // extra distance for each unit a second the player moves
 #define SMELLS 12.0f         // extra straight downwind of them, in a clear day's breeze
 #define NECK 1.3f            // furthest the head turns, in radians: 75 degrees
 #define EYES 1.3f            // how high a grown deer's are
@@ -196,7 +196,7 @@ static float Sense(const Deer *d, float *notice) {
     float dx = threat.x - d->x, dz = threat.z - d->z, flat = hypotf(dx, dz);
     bool seen = cosf(d->heading) * dx + sinf(d->heading) * dz > -0.866f * flat; // a dot product: all but 60 degrees behind
     float downwind = flat > 0 ? -(breeze.x * dx + breeze.y * dz) / flat : 0; // how much of the wind blows from them to here
-    float extra = PER_SPEED * fminf(threat.speed, 16) + SMELLS * fmaxf(downwind, 0), distance = hypotf(flat, threat.height);
+    float extra = PER_SPEED * fminf(threat.speed, 8) + SMELLS * fmaxf(downwind, 0), distance = hypotf(flat, threat.height);
     // Looking for hills is the slow part, so only when seeing them would matter: 20 more is still "not safe yet"
     if (seen && distance < SEES + extra + 20) seen = !BehindHill(d, flat);
     *notice = (seen ? SEES : HEARS) + extra;
