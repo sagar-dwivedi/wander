@@ -23,20 +23,24 @@
 
 // The light at one time of day. All Vector3, so shaders take it as one array of vec3.
 typedef struct {
-    Vector3 light;      // towards whatever casts the shadows: the sun, or the moon at night
+    Vector3 light;      // towards whatever casts the shadows: the sun, or the moon after it sets
     Vector3 lightColor;
     Vector3 zenith, horizon, glow;  // the sky: overhead, at the edge, around the sun
     Vector3 skyAmbient, groundAmbient;
-    Vector3 sun;        // towards the sun, also when it has set. The moon is opposite
-    Vector3 night;      // x: how clearly the stars show, 0 to 1; y: how hard it rains
+    Vector3 sun;        // towards the sun, also when it has set
+    Vector3 night;      // x: how clearly the stars show, 0 to 1; y: how hard it rains; z: how much of the moon is lit
     Vector3 weather;    // x: cloud cover, y: fog, z: wet ground
+    Vector3 moon;       // towards the moon, also when it has set
 } Daylight;
 
-Daylight DaylightAt(float hour);     // hour from 0 to 24; the sun rises at 6 and sets at 18
+#define MOON_DAYS 8 // from one full moon to the next: short, so that players see it change
+// hours since the midnight before the game began: the sun rises at 6 and sets at 18 each day, and the
+// first night has a full moon
+Daylight DaylightAt(double hours);
 // Where the cloud pattern sits over the eye (xy, in repeats of the pattern), and the eye's height (z)
 Vector3 CloudsAt(Vector3 eye, const double drift[2]);
 Daylight Weathered(Daylight clear, Weather weather); // the same hour under that sky
-void ShadingSetHour(float hour);     // used from the next ShadingFrame on
+void ShadingSetHour(double hours);    // used from the next ShadingFrame on
 void ShadingSetWeather(Weather weather); // from the next ShadingSetHour on
 
 // Each frame draws the world up to three times
@@ -85,7 +89,7 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "uniform float time;\n" \
     "uniform sampler2D noise;\n"     /* r, g: two patterns; b, a: slope of r */ \
     "uniform sampler2D shadowMap;\n" \
-    "uniform vec3 daylight[10];\n"    /* a Daylight */ \
+    "uniform vec3 daylight[11];\n"    /* a Daylight */ \
     "#define SUN daylight[0]\n" \
     "#define SUNLIGHT daylight[1]\n" \
     "uniform vec3 cloudAt;\n" \

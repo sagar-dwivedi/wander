@@ -37,12 +37,24 @@ int main(void) {
     assert(Brightness(noon) > 3 * Brightness(night) && Brightness(night) > 0.5f); // moonlit, not black
     assert(dawn.lightColor.x > 2 * dawn.lightColor.z); // warm at sunrise
 
-    // Nothing jumps, round the clock and across midnight, and shadows always come from above
-    Daylight last = DaylightAt(24);
-    for (int minute = 0; minute <= 24 * 60; minute++) {
+    // The first night has a full moon, opposite the sun. Four days on it is new, beside the sun, and two days on, half
+    Daylight full = DaylightAt(24), half = DaylightAt(24 * 3), new = DaylightAt(24 * 5), again = DaylightAt(24 * (1 + MOON_DAYS));
+    assert(full.night.z > 0.999f && Vector3Distance(full.moon, Vector3Negate(full.sun)) < 0.001f);
+    assert(fabsf(half.night.z - 0.5f) < 0.001f && fabsf(Vector3DotProduct(half.moon, half.sun)) < 0.001f);
+    assert(new.night.z < 0.001f && Vector3Distance(new.moon, new.sun) < 0.001f);
+    assert(again.night.z > 0.999f && Vector3Distance(again.moon, full.moon) < 0.001f);
+    assert(Brightness(full) > 2 && Brightness(new) == 0);
+    // A waxing moon is up in the evening, and a waning one before dawn
+    assert(DaylightAt(24 * 6 + 20).moon.y > 0.3f && DaylightAt(24 * 7 + 4).moon.y < 0);
+    assert(DaylightAt(24 * 2 + 20).moon.y < 0 && DaylightAt(24 * 3 + 4).moon.y > 0.3f);
+
+    // Nothing jumps, round the clock and through every phase, and shadows always come from above
+    Daylight last = DaylightAt(0);
+    for (int minute = 0; minute <= 24 * 60 * (MOON_DAYS + 1); minute++) {
         Daylight d = DaylightAt(minute / 60.0f);
         assert(d.light.y > 0.1f && fabsf(Vector3Length(d.light) - 1) < 0.001f);
         const Vector3 *now = (const Vector3 *)&d, *before = (const Vector3 *)&last;
+        assert(Vector3Distance(d.moon, last.moon) < 0.01f);
         for (int i = 1; i < 9; i++) assert(Vector3Distance(now[i], before[i]) < 0.3f); // 0 is the direction
         // The direction may only swap from sun to moon while there is no light to show it
         if (Vector3Distance(d.light, last.light) > 0.1f) assert(Brightness(d) < 0.05f && Brightness(last) < 0.05f);

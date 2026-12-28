@@ -12,7 +12,10 @@ static Weather sky = {.wind = 1};
 
 // --- Time of day ------------------------------------------------------------
 
-Daylight DaylightAt(float hour) {
+// The sun and moon share a path, tilted so that they are never straight overhead
+static Vector3 OnPath(float angle) { return (Vector3){cosf(angle), sinf(angle) * 0.866f, sinf(angle) * 0.5f}; }
+
+Daylight DaylightAt(double hours) {
     // Sky and light colours for some heights of the sun, blended in between
     static const struct { float height; Vector3 sunColor, zenith, horizon, glow, skyAmbient, groundAmbient; } keys[] = {
         {-0.20f, {0, 0, 0}, {0.006f, 0.011f, 0.032f}, {0.022f, 0.036f, 0.075f}, {0, 0, 0}, {0.16f, 0.23f, 0.42f}, {0.08f, 0.09f, 0.12f}},
@@ -22,9 +25,10 @@ Daylight DaylightAt(float hour) {
     };
     const int last = sizeof keys / sizeof *keys - 1;
 
-    float angle = (hour - 6) / 24 * 2 * PI;
-    // The path is tilted, so the sun is never straight overhead
-    Vector3 sun = {cosf(angle), sinf(angle) * 0.866f, sinf(angle) * 0.5f};
+    float angle = (float)fmod(hours - 6, 24) / 24 * 2 * PI;
+    // Each day the moon falls further behind the sun, and opposite it is full
+    float behind = PI + (float)fmod(hours - 24, 24 * MOON_DAYS) / (24 * MOON_DAYS) * 2 * PI;
+    Vector3 sun = OnPath(angle), moon = OnPath(angle - behind);
     int i = 0;
     while (i < last - 1 && sun.y > keys[i + 1].height) i++;
     float t = SmoothStep(keys[i].height, keys[i + 1].height, sun.y);
@@ -36,12 +40,15 @@ Daylight DaylightAt(float hour) {
         .skyAmbient = BLEND(skyAmbient),
         .groundAmbient = BLEND(groundAmbient),
         .sun = sun,
-        .night = {SmoothStep(0.05f, -0.2f, sun.y), 0, 0},
+        .night = {SmoothStep(0.05f, -0.2f, sun.y), 0, (1 - cosf(behind)) / 2},
+        .moon = moon,
     };
-    // Shadows come from whichever is up. Both fade to nothing at the horizon, so the swap can't be seen.
+    // Shadows come from the sun, then the moon. The sun has faded to nothing as it sets, and only then
+    // does moonlight begin to show, so the swap can't be seen.
     bool day = sun.y > 0;
-    d.light = day ? sun : Vector3Negate(sun);
+    d.light = day ? sun : moon;
     d.lightColor = Vector3Scale(day ? BLEND(sunColor) : (Vector3){0.50f, 0.65f, 1.0f}, SmoothStep(0, 0.08f, d.light.y));
+    if (!day) d.lightColor = Vector3Scale(d.lightColor, SmoothStep(0, -0.08f, sun.y) * d.night.z);
 #undef BLEND
     d.light.y = fmaxf(d.light.y, 0.12f); // or shadows would stretch without end
     d.light = Vector3Normalize(d.light);
@@ -72,7 +79,7 @@ Daylight Weathered(Daylight d, Weather weather) {
 
 void ShadingSetWeather(Weather weather) { sky = weather; }
 
-void ShadingSetHour(float hour) { current = Weathered(DaylightAt(hour), sky); }
+void ShadingSetHour(double hours) { current = Weathered(DaylightAt(hours), sky); }
 
 static Texture2D noiseTexture;
 static unsigned int shadowBuffer, shadowTexture, skyVao;
@@ -111,10 +118,10 @@ static const char *skyFragmentShader =
     "    vec3 c = skyColor(dir);\n"
     "    float sun = dot(dir, daylight[7]);\n"
     "    float cover = daylight[9].x, fog = daylight[9].y, open = (1.0 - cover * cover) * (1.0 - fog);\n" // how much shows of what's behind
-    "    float above = smoothstep(-0.02, 0.02, dir.y), night = daylight[8].x;\n"
+    "    float above = smoothstep(-0.02, 0.02, dir.y), night = daylight[8].x, full = daylight[8].z;\n"
     "    float low = smoothstep(0.25, 0.0, dir.y);\n" // air near the ground reddens what is seen through it
     // How far from the middle of the sun and moon, in radii. By subtracting, as a dot product is too rough this close to 1
-    "    vec3 fromSun = dir - daylight[7], fromMoon = dir + daylight[7];\n"
+    "    vec3 fromSun = dir - daylight[7], fromMoon = dir - daylight[10];\n"
     "    fromSun.y *= 1.0 + 0.1 * smoothstep(0.12, 0.0, dir.y);\n" // and squashes a setting sun
     "    float s = length(fromSun) / 0.0175, m = length(fromMoon) / " MOON_SIZE ";\n"
     // High up it is too bright to have an edge: the glare is as white as the disc there, and thins out in faint rays.
@@ -130,10 +137,10 @@ static const char *skyFragmentShader =
     "    c = mix(c, disc, smoothstep(1.1, 0.7, s) * smoothstep(-0.015, 0.0, dir.y) * open);\n"
     "    vec3 spot = dir * 220.0, cell = floor(spot);\n" // a star in a few of many small boxes of sky
     "    float pick = fract(sin(dot(cell, vec3(12.99, 78.23, 37.72))) * 43758.55);\n"
-    "    float star = step(0.994, pick) * smoothstep(0.45, 0.1, length(spot - cell - 0.5)) * smoothstep(1.0, 6.0, m);\n" // lost in the moon's glare
+    "    float star = step(0.994, pick) * smoothstep(0.45, 0.1, length(spot - cell - 0.5)) * smoothstep(1.0, 1.2 + 4.8 * full, m);\n" // lost in the moon's glare
     "    c += vec3(0.9, 0.95, 1.1) * star * fract(pick * 977.0) * night * smoothstep(0.0, 0.2, dir.y);\n"
     // The moon's face, across the sky's axis and along the moon's path, so its markings travel and turn with it
-    "    vec2 face = vec2(dot(fromMoon, axis), dot(fromMoon, cross(axis, daylight[7]))) / " MOON_SIZE ";\n"
+    "    vec2 face = vec2(dot(fromMoon, axis), dot(fromMoon, cross(daylight[10], axis))) / " MOON_SIZE ";\n"
     "    vec3 ball = vec3(face, sqrt(max(1.0 - dot(face, face), 0.0)));\n" // which way its surface faces, z towards us
     "    face *= 1.0 + 0.3 * dot(face, face);\n" // markings crowd together at the edge
     "    vec4 rough = texture(noise, face * 0.45);\n"
@@ -146,11 +153,16 @@ static const char *skyFragmentShader =
     "        float r = length(away);\n"
     "        ball.xy += away * (smoothstep(1.4, 1.0, r) * smoothstep(0.6, 1.0, r) * 0.28 - smoothstep(1.0, 0.4, r) * 0.3) * step(0.35, chance.y) * (1.0 - 0.7 * seas) * ball.z;\n" // the rim, and the bowl inside it
     "    }\n"
+    // Lit by the sun, wherever it is: that makes the phases. A full moon is lit a little from one side, or it would look flat
+    "    vec3 sunward = vec3(0.0, dot(daylight[7], cross(daylight[10], axis)), -dot(daylight[7], daylight[10]));\n"
+    "    float facing = dot(normalize(ball), normalize(sunward + vec3(0.62, 0.30, 0.0) * max(sunward.z, 0.0)));\n"
+    "    float sunny = mix(smoothstep(-0.05, 0.40, facing), mix(0.3, 1.0, smoothstep(-0.15, 0.95, facing)), smoothstep(0.80, 1.0, full));\n"
     "    float crater = length(face - vec2(0.25, -0.75));\n" // one young, bright one
-    "    float surface = (0.52 - 0.36 * seas + 0.22 * (rough.r - 0.5) + 0.25 * exp(-crater * 6.0)) * mix(0.3, 1.0, smoothstep(-0.15, 0.95, dot(normalize(ball), vec3(0.51, 0.25, 0.82))));\n" // lit a little from one side, or it would look flat
+    "    float surface = (0.52 - 0.36 * seas + 0.22 * (rough.r - 0.5) + 0.25 * exp(-crater * 6.0)) * (sunny + 0.02);\n" // the rest is faintly lit by the earth
     "    vec3 moon = vec3(1.5, 1.6, 1.8) * surface * smoothstep(1.0, 0.95, m);\n"
-    "    moon += vec3(0.07, 0.09, 0.14) * exp(-0.7 * max(m - 1.0, 0.0)) + vec3(0.012, 0.016, 0.028) * exp(-0.10 * m);\n"
-    "    c += moon * mix(vec3(1.0), vec3(1.3, 0.72, 0.36), low) * above * night * open;\n"
+    "    moon *= max(night, 0.35);\n" // pale by day
+    "    moon += night * full * (vec3(0.07, 0.09, 0.14) * exp(-0.7 * max(m - 1.0, 0.0)) + vec3(0.012, 0.016, 0.028) * exp(-0.10 * m));\n"
+    "    c += moon * mix(vec3(1.0), vec3(1.3, 0.72, 0.36), low) * above * open;\n"
     "    float rise = max(" TO_STRING(CLOUD_HEIGHT) ".0 - cloudAt.z, 60.0) / " TO_STRING(CLOUD_SPAN) ".0;\n" // the flat layer they're on
     "    float d = cloudNoise(cloudAt.xy + dir.xz / (max(dir.y, 0.0) + 0.1) * rise);\n"
     "    float cloud = cloudThickness(d) * smoothstep(0.02, 0.22, dir.y);\n"
@@ -158,7 +170,7 @@ static const char *skyFragmentShader =
     "    vec3 lit = mix(bright, daylight[5] * 1.3, smoothstep(0.55, 0.95, d));\n" // thick parts are greyer
     "    lit += daylight[4] * 2.0 * pow(max(sun, 0.0), 24.0);\n"
     "    lit += mix(vec3(1.0, 0.92, 0.78), vec3(1.0, 0.36, 0.07), low) * (4.0 * exp(-0.6 * beyond) + mix(0.8, 0.0, low) * exp(-0.12 * beyond)) * above * open;\n" // cloud over the sun glows, and hides its edge
-    "    lit += vec3(0.10, 0.13, 0.20) * exp(-0.12 * m) * night;\n" // moonlight through the cloud in front of it
+    "    lit += vec3(0.10, 0.13, 0.20) * exp(-0.12 * m) * night * full;\n" // moonlight through the cloud in front of it
     "    lit = mix(lit, daylight[2] * (1.45 - 0.7 * d), cover * cover);\n" // overcast: shades of grey
     "    color = finish(mix(c, lit, cloud * mix(0.92, 1.0, cover) * (1.0 - fog)));\n"
     "}\n";

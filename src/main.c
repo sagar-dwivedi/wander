@@ -109,10 +109,10 @@ static void ShowLoading(float done) {
 }
 
 // Everything needed to come back to this very view
-static const char *Describe(unsigned int seed, const Player *player, Camera3D view, float hour, Weather weather, int drawn) {
+static const char *Describe(unsigned int seed, const Player *player, Camera3D view, double hours, Weather weather, int drawn) {
     Vector3 at = view.position, ahead = Vector3Subtract(view.target, at);
-    return TextFormat("seed %u  x %.1f  y %.1f  z %.1f  heading %.0f  look %.0f  hour %.2f  rain %.2f  cloud %.2f  %s  %d chunks", seed, at.x, at.y, at.z,
-                      atan2f(ahead.z, ahead.x) * RAD2DEG, atan2f(ahead.y, hypotf(ahead.x, ahead.z)) * RAD2DEG, hour, weather.rain, weather.cloud,
+    return TextFormat("seed %u  x %.1f  y %.1f  z %.1f  heading %.0f  look %.0f  hours %.2f  rain %.2f  cloud %.2f  %s  %d chunks", seed, at.x, at.y, at.z,
+                      atan2f(ahead.z, ahead.x) * RAD2DEG, atan2f(ahead.y, hypotf(ahead.x, ahead.z)) * RAD2DEG, hours, weather.rain, weather.cloud,
                       player->flying ? "flying" : player->grounded ? "walking" : "falling", drawn);
 }
 
@@ -144,9 +144,9 @@ int main(int count, char **arguments) {
 
     bool showStats = false, headBob = true, mapOpen = false, showHelp = false;
     float mapShown = 0;
-    float hour = 8; // morning
     float opening = 0; // seconds since the game appeared
     double played = 0; // game hours
+    const double start = 8; // in the morning
     int held = -1;     // a weather kind chosen with V, or -1 to let it change by itself
     Weather weather = WeatherOf(WEATHER_CLEAR);
 
@@ -165,15 +165,15 @@ int main(int count, char **arguments) {
         Wade(&player);
         float seconds = fminf(GetFrameTime(), LONGEST_FRAME);
         float passed = seconds * (24 / (DAY_MINUTES * 60) + (IsKeyDown(KEY_T) ? SKIP_HOURS : 0));
-        hour = fmodf(hour + passed, 24);
         played += passed;
+        float hour = (float)fmod(start + played, 24);
         if (IsKeyPressed(KEY_V)) held = held == WEATHER_KINDS - 1 ? -1 : held + 1;
         weather = WeatherToward(weather, WeatherOf(held < 0 ? WeatherAt(played) : (WeatherKind)held), seconds);
         Weather ground = weather;
         ground.wet *= 1 - SnowShare(player.camera.position.y); // snow doesn't soak it
         ShadingSetWeather(ground);
         DeerWind(ground.wind);
-        ShadingSetHour(hour);
+        ShadingSetHour(start + played);
         ProfileStage(STAGE_SOUND);
         SoundUpdate(&player, GetFrameTime(), DaylightAt(hour).sun.y, weather);
         Camera3D view = headBob ? PlayerView(&player) : player.camera;
@@ -193,7 +193,7 @@ int main(int count, char **arguments) {
         RainDraw(eye, weather, seconds);
         EndMode3D();
         ProfileStage(STAGE_TEXT);
-        ProfileState(Describe(seed, &player, view, hour, weather, drawn));
+        ProfileState(Describe(seed, &player, view, start + played, weather, drawn));
         const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, Tab map, P mark, M mute, Esc quit"
                                          : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, Tab map, P mark, B head bob, M mute, Esc quit";
         if (showHelp && !mapOpen) TextCentered(help, GetScreenWidth() / 2.0f, 125, 22, RAYWHITE);

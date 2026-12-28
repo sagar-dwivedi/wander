@@ -168,7 +168,7 @@ static const char *fragmentShader =
     "    float shine = 0.02 + 0.98 * pow(1.0 - max(dot(-view, normal), 0.0), 5.0);\n"
     "    vec3 c = mix(body, reflection(bounce), shine) * (1.0 + clamp(dot(rings, vec2(0.8, 0.6)) * 2.0, -0.4, 0.8));\n" // rings catch the light on one side
     // Glitter, unless cloud hides the sun. Under the sun or moon itself: SUN never gets as low as they do
-    "    c += SUNLIGHT * sun * pow(max(dot(bounce, daylight[7] * sign(daylight[7].y)), 0.0), 300.0) * 5.0 * (1.0 - daylight[9].x);\n"
+    "    c += SUNLIGHT * sun * pow(max(dot(bounce, daylight[7].y > 0.0 ? daylight[7] : daylight[10]), 0.0), 300.0) * 5.0 * (1.0 - daylight[9].x);\n"
     "    float lap = 0.05 + 0.03 * sin(time * 1.2 + ripple.r * 9.0);\n" // wavelets come and go at the edge
     "    float foam = smoothstep(lap * wind, 0.0, -land) * smoothstep(0.40, 0.62, ripple.g);\n"
     "    return mix(c, vec3(0.75) * light, foam * min(0.35 * wind, 0.6));\n"
