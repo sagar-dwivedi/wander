@@ -68,6 +68,31 @@ static void DrawOpening(float opening) {
     TextShow();
 }
 
+#define MOST_SEED 999999999u // nine digits
+
+// Asks which world to walk in, on the title screen. Returns false if the player quits instead.
+static bool ChooseSeed(unsigned int *seed) {
+    bool typing = false; // the first digit typed replaces the number offered
+    while (!WindowShouldClose()) {
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) return true;
+        if (IsKeyPressed(KEY_R)) *seed = (unsigned int)GetRandomValue(1, MOST_SEED), typing = false;
+        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) *seed /= 10, typing = true;
+        for (int key; (key = GetCharPressed());) {
+            if (key < '0' || key > '9') continue;
+            unsigned int longer = (typing ? *seed * 10 : 0) + (unsigned int)(key - '0');
+            if (!typing || *seed <= MOST_SEED / 10) *seed = longer;
+            typing = true;
+        }
+        BeginDrawing();
+        float middle = GetScreenWidth() / 2.0f, top = GetScreenHeight() / 2.0f + 90;
+        TextCentered(TextFormat("World %u", *seed), middle, top, 40, RAYWHITE);
+        TextCentered("Type a number for another world, or R for a random one. Enter to begin", middle, top + 45, 22, Fade(RAYWHITE, 0.7f));
+        DrawOpening(0);
+        EndDrawing();
+    }
+    return false;
+}
+
 static void ShowLoading(float done) {
     static double start;
     if (done == 0) start = GetTime();
@@ -82,9 +107,9 @@ static void ShowLoading(float done) {
 }
 
 // Everything needed to come back to this very view
-static const char *Describe(const Player *player, Camera3D view, float hour, Weather weather, int drawn) {
+static const char *Describe(unsigned int seed, const Player *player, Camera3D view, float hour, Weather weather, int drawn) {
     Vector3 at = view.position, ahead = Vector3Subtract(view.target, at);
-    return TextFormat("x %.1f  y %.1f  z %.1f  heading %.0f  look %.0f  hour %.2f  rain %.2f  cloud %.2f  %s  %d chunks", at.x, at.y, at.z,
+    return TextFormat("seed %u  x %.1f  y %.1f  z %.1f  heading %.0f  look %.0f  hour %.2f  rain %.2f  cloud %.2f  %s  %d chunks", seed, at.x, at.y, at.z,
                       atan2f(ahead.z, ahead.x) * RAD2DEG, atan2f(ahead.y, hypotf(ahead.x, ahead.z)) * RAD2DEG, hour, weather.rain, weather.cloud,
                       player->flying ? "flying" : player->grounded ? "walking" : "falling", drawn);
 }
@@ -100,10 +125,15 @@ int main(int count, char **arguments) {
     DisableCursor(); // capture the mouse for looking around
     rlSetClipPlanes(NEAR_DISTANCE, VIEW_DISTANCE);
 
-    const unsigned int seed = 1; // change this number for a different world
+    TextLoad();
+    unsigned int seed = 1; // the same number always gives the same world
+    if (!ChooseSeed(&seed)) {
+        TextUnload();
+        CloseWindow();
+        return 0;
+    }
     LandSeed(seed);
     Player player = PlayerSpawn();
-    TextLoad();
     WorldLoad(player.camera.position, ShowLoading);
     MinimapLoad(player.camera.position, seed);
     RainLoad();
@@ -160,7 +190,7 @@ int main(int count, char **arguments) {
         RainDraw(eye, weather, seconds);
         EndMode3D();
         ProfileStage(STAGE_TEXT);
-        ProfileState(Describe(&player, view, hour, weather, drawn));
+        ProfileState(Describe(seed, &player, view, hour, weather, drawn));
         const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, Tab map, P mark, M mute, Esc quit"
                                          : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, Tab map, P mark, B head bob, M mute, Esc quit";
         if (showHelp && !mapOpen) TextCentered(help, GetScreenWidth() / 2.0f, 125, 22, RAYWHITE);
@@ -171,7 +201,7 @@ int main(int count, char **arguments) {
             TextDraw(note, 10, showStats ? 60 : 10, 22, RAYWHITE);
         }
         if (showStats) {
-            const char *stats = TextFormat("%d fps\n%02d:%02d  x %.0f  z %.0f  %d chunks drawn", GetFPS(), (int)hour, (int)(hour * 60) % 60, eye.x, eye.z, drawn);
+            const char *stats = TextFormat("%d fps  world %u\n%02d:%02d  x %.0f  z %.0f  %d chunks drawn", GetFPS(), seed, (int)hour, (int)(hour * 60) % 60, eye.x, eye.z, drawn);
             TextDraw(stats, 10, 10, 22, RAYWHITE);
         }
         if (ProfileReport(IsKeyPressed(KEY_R))) TextDraw("Report saved", 10, GetScreenHeight() - 32, 22, RAYWHITE);
