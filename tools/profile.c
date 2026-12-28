@@ -75,7 +75,7 @@ static void Play(const Scene *scene) {
         RainDraw(eye, weather, seconds);
         EndMode3D();
         ProfileStage(STAGE_TEXT);
-        MinimapDraw(&camera, false);
+        MinimapDraw(&camera, 0);
         TextShow();
         ProfileStage(STAGE_WAIT);
         EndDrawing();

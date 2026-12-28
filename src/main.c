@@ -43,6 +43,8 @@ static void Wade(const Player *player) {
     TerrainRipple(at.x, at.z, landed ? 1 : 0.5f);
 }
 
+#define MAP_FADE 0.2f // seconds for the map to appear or go
+
 #define DAY_MINUTES 24.0f    // a whole day and night, in real time: an hour a minute
 #define SKIP_HOURS 2.0f      // game hours per second while T is held
 
@@ -141,6 +143,7 @@ int main(int count, char **arguments) {
     bool muted = false;
 
     bool showStats = false, headBob = true, mapOpen = false, showHelp = false;
+    float mapShown = 0;
     float hour = 8; // morning
     float opening = 0; // seconds since the game appeared
     double played = 0; // game hours
@@ -194,7 +197,8 @@ int main(int count, char **arguments) {
         const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, Tab map, P mark, M mute, Esc quit"
                                          : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, Tab map, P mark, B head bob, M mute, Esc quit";
         if (showHelp && !mapOpen) TextCentered(help, GetScreenWidth() / 2.0f, 125, 22, RAYWHITE);
-        MinimapDraw(&player.camera, mapOpen);
+        mapShown = Clamp(mapShown + (mapOpen ? seconds : -seconds) / MAP_FADE, 0, 1);
+        MinimapDraw(&player.camera, mapShown);
         CompassDraw(&player.camera);
         if (held >= 0) {
             const char *note = TextFormat("Weather held: %s (V for next)", weatherNames[held]);
