@@ -100,6 +100,7 @@ static const char *skyVertexShader =
     "    gl_Position = vec4(p, 1.0, 1.0);\n"
     "}\n";
 
+#define MOON_SIZE "0.024" // radius, in radians: larger than life, as the sun is
 static const char *skyFragmentShader =
     "#version 330\n"
     "in vec3 ray;\n"
@@ -111,19 +112,53 @@ static const char *skyFragmentShader =
     "    float sun = dot(dir, daylight[7]);\n"
     "    float cover = daylight[9].x, fog = daylight[9].y, open = (1.0 - cover * cover) * (1.0 - fog);\n" // how much shows of what's behind
     "    float above = smoothstep(-0.02, 0.02, dir.y), night = daylight[8].x;\n"
-    "    c += mix(vec3(30.0, 9.0, 2.0), vec3(40.0, 34.0, 25.0), smoothstep(0.0, 0.3, daylight[7].y)) * smoothstep(0.99980, 0.99990, sun) * above * open;\n"
+    "    float low = smoothstep(0.25, 0.0, dir.y);\n" // air near the ground reddens what is seen through it
+    // How far from the middle of the sun and moon, in radii. By subtracting, as a dot product is too rough this close to 1
+    "    vec3 fromSun = dir - daylight[7], fromMoon = dir + daylight[7];\n"
+    "    fromSun.y *= 1.0 + 0.1 * smoothstep(0.12, 0.0, dir.y);\n" // and squashes a setting sun
+    "    float s = length(fromSun) / 0.0175, m = length(fromMoon) / " MOON_SIZE ";\n"
+    // High up it is too bright to have an edge: the glare is as white as the disc there, and thins out in faint rays.
+    // Low down the air dims it to a ball, brightest in the middle
+    "    const vec3 axis = vec3(0.0, -0.5, 0.866);\n" // that the sky turns around
+    "    float turn = atan(dot(fromSun, axis), dot(fromSun, cross(axis, daylight[7]))), beyond = max(s - 1.0, 0.0);\n"
+    "    float rays = 1.0 + 0.35 * sin(turn * 6.0) * sin(turn * 11.0 + 1.0) * smoothstep(0.5, 4.0, beyond);\n"
+    "    float spill = mix(9.0, 0.0, low) * exp(-1.6 * beyond) + mix(1.1, 0.3, low) * exp(-0.45 * beyond) * rays + mix(0.35, 0.10, low) * exp(-0.13 * beyond);\n"
+    "    c += mix(vec3(1.0, 0.90, 0.72), vec3(1.0, 0.36, 0.07), low) * spill * above * open;\n"
+    "    c = mix(c, vec3(3.4, 0.62, 0.07), low * 0.85 * exp(-0.8 * beyond) * above * open);\n" // mixed, as orange added to a bright sky turns white
+    "    float middle = sqrt(max(1.0 - s * s, 0.0));\n" // how far the ball bulges towards us
+    "    vec3 disc = vec3(40.0, 34.0, 25.0) * pow(mix(vec3(0.20, 0.06, 0.008), vec3(0.60, 0.35, 0.12), middle), vec3(low));\n"
+    "    c = mix(c, disc, smoothstep(1.1, 0.7, s) * smoothstep(-0.015, 0.0, dir.y) * open);\n"
     "    vec3 spot = dir * 220.0, cell = floor(spot);\n" // a star in a few of many small boxes of sky
     "    float pick = fract(sin(dot(cell, vec3(12.99, 78.23, 37.72))) * 43758.55);\n"
-    "    float star = step(0.994, pick) * smoothstep(0.45, 0.1, length(spot - cell - 0.5));\n"
+    "    float star = step(0.994, pick) * smoothstep(0.45, 0.1, length(spot - cell - 0.5)) * smoothstep(1.0, 6.0, m);\n" // lost in the moon's glare
     "    c += vec3(0.9, 0.95, 1.1) * star * fract(pick * 977.0) * night * smoothstep(0.0, 0.2, dir.y);\n"
-    "    float moon = smoothstep(0.99975, 0.99982, -sun);\n"
-    "    c += vec3(1.5, 1.6, 1.8) * moon * above * night * open * (0.7 + 0.6 * texture(noise, dir.xz * 9.0).g);\n"
+    // The moon's face, across the sky's axis and along the moon's path, so its markings travel and turn with it
+    "    vec2 face = vec2(dot(fromMoon, axis), dot(fromMoon, cross(axis, daylight[7]))) / " MOON_SIZE ";\n"
+    "    vec3 ball = vec3(face, sqrt(max(1.0 - dot(face, face), 0.0)));\n" // which way its surface faces, z towards us
+    "    face *= 1.0 + 0.3 * dot(face, face);\n" // markings crowd together at the edge
+    "    vec4 rough = texture(noise, face * 0.45);\n"
+    "    float seas = smoothstep(0.36, 0.68, texture(noise, face * 0.2 + 0.62).r + 0.25 * (rough.g - 0.5));\n"
+    "    ball.xy += (rough.ba - 0.5) * 0.7 * (1.0 - 0.7 * seas);\n" // highlands are hilly, seas are smooth
+    "    for (float size = 2.2; size < 6.0; size *= 2.1) {\n" // big craters, then small: at most one in each square
+    "        vec2 square = floor(face * size), chance = fract(sin(vec2(dot(square, vec2(12.99, 78.23)), dot(square, vec2(39.35, 11.14))) + size) * 43758.55);\n"
+    "        float wide = 0.16 + 0.16 * chance.x;\n"
+    "        vec2 away = (fract(face * size) - 0.5 - (chance - 0.5) * (1.0 - 2.4 * wide)) / wide;\n"
+    "        float r = length(away);\n"
+    "        ball.xy += away * (smoothstep(1.4, 1.0, r) * smoothstep(0.6, 1.0, r) * 0.28 - smoothstep(1.0, 0.4, r) * 0.3) * step(0.35, chance.y) * (1.0 - 0.7 * seas) * ball.z;\n" // the rim, and the bowl inside it
+    "    }\n"
+    "    float crater = length(face - vec2(0.25, -0.75));\n" // one young, bright one
+    "    float surface = (0.52 - 0.36 * seas + 0.22 * (rough.r - 0.5) + 0.25 * exp(-crater * 6.0)) * mix(0.3, 1.0, smoothstep(-0.15, 0.95, dot(normalize(ball), vec3(0.51, 0.25, 0.82))));\n" // lit a little from one side, or it would look flat
+    "    vec3 moon = vec3(1.5, 1.6, 1.8) * surface * smoothstep(1.0, 0.95, m);\n"
+    "    moon += vec3(0.07, 0.09, 0.14) * exp(-0.7 * max(m - 1.0, 0.0)) + vec3(0.012, 0.016, 0.028) * exp(-0.10 * m);\n"
+    "    c += moon * mix(vec3(1.0), vec3(1.3, 0.72, 0.36), low) * above * night * open;\n"
     "    float rise = max(" TO_STRING(CLOUD_HEIGHT) ".0 - cloudAt.z, 60.0) / " TO_STRING(CLOUD_SPAN) ".0;\n" // the flat layer they're on
     "    float d = cloudNoise(cloudAt.xy + dir.xz / (max(dir.y, 0.0) + 0.1) * rise);\n"
     "    float cloud = cloudThickness(d) * smoothstep(0.02, 0.22, dir.y);\n"
     "    vec3 bright = daylight[5] * 1.2 + SUNLIGHT * 0.36 + daylight[4] * 0.3;\n"
     "    vec3 lit = mix(bright, daylight[5] * 1.3, smoothstep(0.55, 0.95, d));\n" // thick parts are greyer
     "    lit += daylight[4] * 2.0 * pow(max(sun, 0.0), 24.0);\n"
+    "    lit += mix(vec3(1.0, 0.92, 0.78), vec3(1.0, 0.36, 0.07), low) * (4.0 * exp(-0.6 * beyond) + mix(0.8, 0.0, low) * exp(-0.12 * beyond)) * above * open;\n" // cloud over the sun glows, and hides its edge
+    "    lit += vec3(0.10, 0.13, 0.20) * exp(-0.12 * m) * night;\n" // moonlight through the cloud in front of it
     "    lit = mix(lit, daylight[2] * (1.45 - 0.7 * d), cover * cover);\n" // overcast: shades of grey
     "    color = finish(mix(c, lit, cloud * mix(0.92, 1.0, cover) * (1.0 - fog)));\n"
     "}\n";

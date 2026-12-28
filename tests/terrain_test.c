@@ -331,9 +331,15 @@ static void TestLight(void) {
     UpdateUntilLoaded(lake, true);
     ShadingSetHour(6.13f);
     Vector3 sun = DaylightAt(6.13f).sun;
-    unsigned char *water = DrawAlone(lake, (Vector3){sun.x, -sun.y, sun.z}, 16, false);
-    assert(Brightness(water, 0.5f, 0.6f, 0.1f) > 1.25f * Brightness(water, 0.9f, 1, 0.1f));
-    MemFree(water);
+    float below = 0, lower = 0;
+    for (int i = 0; i < 12; i++) { // over a few seconds, as the waves of one moment can hide it
+        unsigned char *water = DrawAlone(lake, (Vector3){sun.x, -sun.y, sun.z}, 16, false);
+        below += Brightness(water, 0.5f, 0.6f, 0.1f), lower += Brightness(water, 0.9f, 1, 0.1f);
+        MemFree(water);
+        WaitTime(0.25);
+    }
+    printf("glitter under the sun is %.2f times as bright as lower down\n", below / lower);
+    assert(below > 1.25f * lower);
 }
 
 static void TestLoading(void) {
