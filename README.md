@@ -114,10 +114,9 @@ Some tests and tools open a window for a moment, so run them from a desktop sess
 | Path | Contents |
 | --- | --- |
 | [`src/main.c`](src/main.c) | Title screen, input and the main loop |
-| [`src/land.c`](src/land.c), [`src/noise.c`](src/noise.c) | The shape of the land, worked out from the seed |
-| [`src/terrain.c`](src/terrain.c), [`src/grass.c`](src/grass.c), [`src/props.c`](src/props.c) | Ground, water, grass, trees and rocks |
-| [`src/shading.c`](src/shading.c), [`src/weather.c`](src/weather.c), [`src/rain.c`](src/rain.c) | Light, shadows, sky and weather |
-| [`src/player.c`](src/player.c), [`src/deer.c`](src/deer.c) | How the player and the deer move |
-| [`src/sound.c`](src/sound.c) | All sound, generated as you play |
-| [`src/minimap.c`](src/minimap.c) | Map, compass and marks |
+| [`src/world/`](src/world) | The land and everything on it: its shape from the seed, ground, water, grass, trees and rocks |
+| [`src/sky/`](src/sky) | Light, shadows, sun, moon, clouds, weather and rain |
+| [`src/actors/`](src/actors) | How the player and the deer move |
+| [`src/interface/`](src/interface) | Map, compass, marks and text |
+| [`src/system/`](src/system) | Sound, performance recording, and what differs between macOS, Windows and Linux |
 | [`tests/`](tests), [`tools/`](tools) | Tests, the profiler and the sound demo |

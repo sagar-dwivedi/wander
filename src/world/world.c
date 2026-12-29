@@ -1,12 +1,12 @@
-#include "world.h"
-#include "deer.h"
-#include "grass.h"
-#include "profile.h"
-#include "props.h"
+#include "world/world.h"
+#include "actors/deer.h"
 #include "raymath.h"
 #include "rlgl.h"
-#include "shading.h"
-#include "terrain.h"
+#include "sky/shading.h"
+#include "system/profile.h"
+#include "world/grass.h"
+#include "world/props.h"
+#include "world/terrain.h"
 
 void WorldLoad(Vector3 eye, void (*progress)(float done)) {
     if (progress) progress(0);

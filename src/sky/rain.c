@@ -1,7 +1,7 @@
-#include "rain.h"
+#include "sky/rain.h"
 #include "raymath.h"
 #include "rlgl.h"
-#include "shading.h"
+#include "sky/shading.h"
 #include <math.h>
 
 #define DROPS 8000  // in a downpour

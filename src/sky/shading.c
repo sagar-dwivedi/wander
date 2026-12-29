@@ -1,7 +1,7 @@
-#include "shading.h"
-#include "noise.h"
+#include "sky/shading.h"
 #include "raymath.h"
 #include "rlgl.h"
+#include "world/noise.h"
 #include <math.h>
 #include <stddef.h>
 

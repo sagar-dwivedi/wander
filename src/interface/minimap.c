@@ -1,10 +1,10 @@
-#include "minimap.h"
-#include "land.h"
-#include "platform.h"
-#include "props.h"
+#include "interface/minimap.h"
+#include "interface/text.h"
 #include "raymath.h"
 #include "rlgl.h"
-#include "text.h"
+#include "system/platform.h"
+#include "world/land.h"
+#include "world/props.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

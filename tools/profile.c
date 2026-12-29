@@ -1,20 +1,20 @@
 // Run with: make profile
 // Plays the same scenes every time and reports where each frame's time went. "keep" as an argument
 // saves the results, and later runs show what changed since.
-#include "../src/deer.c"
-#include "../src/grass.c"
-#include "../src/land.c"
-#include "../src/minimap.c"
-#include "../src/noise.c"
-#include "../src/player.h"
-#include "../src/profile.c"
-#include "../src/props.c"
-#include "../src/shading.c"
-#include "../src/text.c"
-#include "../src/terrain.c"
-#include "../src/weather.c"
-#include "../src/world.c"
-#include "../src/rain.c"
+#include "../src/actors/deer.c"
+#include "../src/world/grass.c"
+#include "../src/world/land.c"
+#include "../src/interface/minimap.c"
+#include "../src/world/noise.c"
+#include "../src/actors/player.h"
+#include "../src/system/profile.c"
+#include "../src/world/props.c"
+#include "../src/sky/shading.c"
+#include "../src/interface/text.c"
+#include "../src/world/terrain.c"
+#include "../src/sky/weather.c"
+#include "../src/world/world.c"
+#include "../src/sky/rain.c"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

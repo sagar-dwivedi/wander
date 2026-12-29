@@ -2,7 +2,7 @@
 #define RAIN_H
 
 #include "raylib.h"
-#include "weather.h"
+#include "sky/weather.h"
 
 // Rain around the camera, or snow high up in the mountains.
 

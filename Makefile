@@ -10,7 +10,7 @@ $(if $(wildcard $(RAYLIB)/include/raylib.h),,$(error raylib is missing. On a Mac
 endif
 
 ARCHS := # which Macs an app is for; empty for ones like this
-CFLAGS := $(ARCHS) -std=gnu11 -Wall -Wextra -Wshadow -Wstrict-prototypes -I$(RAYLIB)/include
+CFLAGS := $(ARCHS) -std=gnu11 -Wall -Wextra -Wshadow -Wstrict-prototypes -Isrc -I$(RAYLIB)/include
 CHECKED := -g -O1 -fsanitize=address,undefined # lightly optimised, and catches memory bugs with a clear report
 LDLIBS := -L$(RAYLIB)/lib -lraylib
 # Everything the finished game needs is built in, except what comes with the system
@@ -26,7 +26,7 @@ CFLAGS += -fopenmp
 LDLIBS := $(RAYLIB)/lib/libraylib.a -fopenmp -lGL -lX11 -lm -lpthread -ldl
 APP_LIBS := $(RAYLIB)/lib/libraylib.a -l:libgomp.a -lGL -lX11 -lm -lpthread -ldl
 endif
-SRC := $(wildcard src/*.c)
+SRC := $(wildcard src/*.c src/*/*.c)
 TESTS := $(patsubst tests/%_test.c,%,$(wildcard tests/*_test.c))
 
 # Use every core, except that "make clean all" must finish cleaning first
@@ -60,7 +60,7 @@ $(TESTS:%=check-%): check-%: build/%-test
 # The compiler notes which files each result was made from, in a .d file beside it,
 # so a change rebuilds only what it affects
 NOTE = -MMD -MP -MT $@ -MF $@.d
--include $(wildcard build/*.d build/*/*.d)
+-include $(wildcard build/*.d build/*/*.d build/*/*/*.d)
 
 build/wander: $(SRC:src/%.c=build/release/%.o)
 	$(CC) $^ -o $@ $(LDLIBS)

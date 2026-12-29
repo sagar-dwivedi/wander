@@ -1,6 +1,6 @@
-#include "grass.h"
+#include "world/grass.h"
 #include "rlgl.h"
-#include "shading.h"
+#include "sky/shading.h"
 
 #define PLANT_VERTICES 9
 #define CROWDING 7 // how much faster plants thin out than distance grows
