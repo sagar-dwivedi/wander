@@ -124,6 +124,7 @@ int main(int count, char **arguments) {
     // Adding FLAG_MSAA_4X_HINT smooths edges a little more, but costs 170 MB or more
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_WINDOW_HIGHDPI);
     InitWindow(1280, 720, "Wander");
+    if (!IsWindowReady()) return 1; // no OpenGL 3.3; raylib has said so
     DisableCursor(); // capture the mouse for looking around
     rlSetClipPlanes(NEAR_DISTANCE, VIEW_DISTANCE);
 
