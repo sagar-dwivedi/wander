@@ -5,6 +5,7 @@
 #include <math.h>
 
 #define DROPS 8000  // in a downpour
+#define SPECKS 5000 // drifting under water, which show a diver that they move
 #define BOX 32      // units: the drops fill a cube this wide around the camera, repeating through the world
 
 static const char *rainVertexShader =
@@ -12,7 +13,7 @@ static const char *rainVertexShader =
     "uniform mat4 mvp;\n"
     "uniform vec3 rainOffset, snowOffset;\n" // how far the drops have fallen, as seen from the camera
     "uniform vec3 streak;\n" // from a drop back along the way it seems to come
-    "uniform float snowShare, time;\n"
+    "uniform float snowShare, time, speck;\n"
     "out vec3 position;\n"
     "out float alpha;\n"
     "flat out float snow;\n"
@@ -28,8 +29,9 @@ static const char *rainVertexShader =
     "    vec3 along = snow > 0.5 ? normalize(cross(p, right) + 1e-5) * 0.035 : streak;\n"
     "    float x = corner == 1 || corner == 2 || corner == 4 ? 0.5 : -0.5;\n"
     "    float y = corner == 2 || corner == 4 || corner == 5 ? 1.0 : 0.0;\n"
+    "    if (speck > 0.0) along *= speck / 0.035, right *= speck / 0.035;\n"
     "    position = p + right * x * mix(0.008, 0.035, snow) + along * y;\n"
-    "    alpha = mix(0.35, 0.85, snow) * smoothstep(0.6, 2.5, length(p));\n" // none right in the eye
+    "    alpha = mix(0.35, speck > 0.0 ? 0.55 : 0.85, snow) * smoothstep(0.6, 2.5, length(p));\n" // none right in the eye
     "    gl_Position = mvp * vec4(position, 1.0);\n"
     "}\n";
 
@@ -47,7 +49,7 @@ static const char *rainFragmentShader =
 
 static WorldShader shader;
 static unsigned int vao;
-static int rainOffsetAt, snowOffsetAt, snowShareAt, streakAt;
+static int rainOffsetAt, snowOffsetAt, snowShareAt, streakAt, speckAt;
 static double rainFallen[3], snowFallen[3];
 
 void RainLoad(void) {
@@ -56,6 +58,7 @@ void RainLoad(void) {
     snowOffsetAt = GetShaderLocation(shader.shader, "snowOffset");
     snowShareAt = GetShaderLocation(shader.shader, "snowShare");
     streakAt = GetShaderLocation(shader.shader, "streak");
+    speckAt = GetShaderLocation(shader.shader, "speck");
     vao = rlLoadVertexArray();
 }
 
@@ -71,10 +74,11 @@ static Vector3 Fall(double fallen[3], Vector3 velocity, Vector3 eye, float secon
 }
 
 void RainDraw(Vector3 eye, Weather weather, float seconds) {
+    bool under = eye.y < 0; // specks are snow that hardly falls
     float wind = weather.wind;
     Vector3 falling = {0.98f * wind, -9, 0.68f * wind};
     Vector3 rain = Fall(rainFallen, falling, eye, seconds);
-    Vector3 snow = Fall(snowFallen, (Vector3){0.66f * wind, -1.2f, 0.46f * wind}, eye, seconds);
+    Vector3 snow = Fall(snowFallen, under ? (Vector3){0.05f, -0.03f, 0.03f} : (Vector3){0.66f * wind, -1.2f, 0.46f * wind}, eye, seconds);
     // To someone moving, drops seem to come from ahead
     static Vector3 last, moving;
     Vector3 moved = Vector3Subtract(eye, last);
@@ -82,17 +86,21 @@ void RainDraw(Vector3 eye, Weather weather, float seconds) {
     if (seconds > 0 && Vector3Length(moved) < 20) moving = Vector3Lerp(moving, Vector3Scale(moved, 1 / seconds), 1 - expf(-10 * seconds));
     Vector3 streak = Vector3ClampValue(Vector3Scale(Vector3Subtract(moving, falling), 0.05f), 0, 1);
 
-    int count = (int)(DROPS * RainFalling(weather));
-    if (count <= 0) return;
+    int count = under ? SPECKS : (int)(DROPS * RainFalling(weather));
+    static bool ready; // one drop is drawn behind the opening: the first time is slow, and would freeze the first shower
+    if (count <= 0 && ready) return;
+    ready = true;
+    count = count > 0 ? count : 1;
 
     Matrix look = rlGetMatrixModelview();
     look.m12 = look.m13 = look.m14 = 0; // drawn relative to the camera, like the land
-    float share = SnowShare(eye.y);
+    float share = under ? 1 : SnowShare(eye.y), speck = under ? 0.018f : 0;
     rlDrawRenderBatchActive();
     WorldShaderUse(&shader, MatrixMultiply(look, rlGetMatrixProjection()));
     rlSetUniform(rainOffsetAt, &rain, RL_SHADER_UNIFORM_VEC3, 1);
     rlSetUniform(snowOffsetAt, &snow, RL_SHADER_UNIFORM_VEC3, 1);
     rlSetUniform(streakAt, &streak, RL_SHADER_UNIFORM_VEC3, 1);
+    rlSetUniform(speckAt, &speck, RL_SHADER_UNIFORM_FLOAT, 1);
     rlSetUniform(snowShareAt, &share, RL_SHADER_UNIFORM_FLOAT, 1);
     rlDisableDepthMask(); // drops don't hide one another
     rlDisableBackfaceCulling();

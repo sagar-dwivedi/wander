@@ -15,7 +15,7 @@ Written in C with [raylib](https://www.raylib.com). The land, sky, plants, anima
 - **Worlds from a number.** Type a seed on the title screen, or pick one at random. The same number always gives the same world.
 - **Day and night.** A full day lasts 24 minutes, with sunrise, sunset, stars, and a moon that goes through its phases.
 - **Changing weather.** Clear skies, cloud, rain, snow on high ground, and fog, with wind that moves the grass, trees and clouds.
-- **Water.** Flowing rivers and lakes that reflect the world, with rings where you wade.
+- **Water.** Flowing rivers and lakes that reflect the world, with spray and rings where you splash. Deep water floats you, rivers carry you along, and you can dive to the bottom.
 - **Wildlife.** Herds of deer that see, hear and smell you, and birds that sing from real trees.
 - **Walking with weight.** Hills, sand and snow slow you down, landings bend your knees, and sprinting leaves you out of breath.
 - **Generated sound.** Wind, water, birdsong, and footsteps that change with the ground.
@@ -61,8 +61,8 @@ On the title screen, type a number to choose a world or press `R` for a random o
 | `W` `A` `S` `D` | Move |
 | Mouse | Look around |
 | `Shift` | Run, or fly faster |
-| `Space` | Jump, or fly up |
-| `Ctrl` | Fly down |
+| `Space` | Jump, swim up, or fly up |
+| `Ctrl` | Dive, or fly down |
 | `F` | Switch between walking and flying |
 | `Tab` | Open or close the map |
 | `P` | Mark this place, or remove a mark nearby |

@@ -21,4 +21,6 @@ typedef struct { float across, pace; } River;
 float LandShape(float x, float z, River *river); // height at one point, not on the drawn triangles between points
 Vector2 LandCurrent(float west, float east, float north, float south, float pace);
 
+Vector2 LandFlow(float x, float z); // the river's current there, in world x and z: length 0 to 1, and 0 in lakes and on dry land
+
 #endif

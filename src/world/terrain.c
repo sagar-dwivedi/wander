@@ -17,6 +17,7 @@
 #define BUILD_SECONDS 0.001 // most time spent building land per frame
 #define LOAD_SECONDS 0.025 // of building between updates of the loading screen
 #define INDEX_ROOM (2 * CHUNK_SIZE * CHUNK_SIZE * 6) // the coarser levels together need less than the finest
+#define DEEPEST 1000 // units; no water is as deep
 #define GL_SHORT 0x1402 // rlgl has no name for this one
 
 // 8 bytes. The vertex shaders work out x and z from the vertex number.
@@ -56,7 +57,7 @@ static int nearbyCount;
 static unsigned int grassVao; // reads land vertices as whole clumps of plants
 static unsigned int sharedIndices; // every chunk has the same triangles
 static WorldShader landShader, landShadowShader;
-static int landOrigin, landShadowOrigin, landRipples;
+static int landOrigin, landShadowOrigin, landLowest, landShadowLowest, landRipples;
 
 #define RIPPLES 12
 #define RIPPLE_SECONDS 4
@@ -73,6 +74,7 @@ static const char *vertexShader =
     "layout(location = 3) in vec2 flow;\n"
     "uniform mat4 mvp;\n"
     "uniform vec3 origin;\n" // chunk corner relative to the camera
+    "uniform float lowest;\n" // 0 lays water over land lower than that
     "out vec3 position;\n"   // relative to the camera
     "out float land;\n"
     "out vec2 normalXZ;\n"
@@ -83,7 +85,7 @@ static const char *vertexShader =
     "    ivec2 place = pointPlace(gl_VertexID);\n"
     "    float height = steps / " TO_STRING(HEIGHT_STEPS) ".0;\n"
     "    land = height;\n"
-    "    position = origin + vec3(place.x, max(height, 0.0), place.y);\n"
+    "    position = origin + vec3(place.x, max(height, lowest), place.y);\n"
     "    normalXZ = slope * 2.0 - 1.0;\n"
     "    cover = canopy;\n"
     "    current = flow * 2.0 - 1.0;\n"
@@ -100,7 +102,7 @@ static const char *fragmentShader =
     "out vec4 color;\n"
     GROUND_GLSL
     SHADE_GLSL
-    "uniform float wind;\n"
+    "uniform float wind, lowest;\n"
     "uniform mat4 mvp;\n"
     "uniform sampler2D mirror;\n" // the world upside down, as seen from here
     "vec3 reflection(vec3 bounce) {\n" // what lies that way; exact on still water, close enough on ripples
@@ -141,6 +143,15 @@ static const char *fragmentShader =
     "    }\n"
     "    return slope * 0.4;\n"
     "}\n"
+    "float churned(float pattern) {\n" // white water where something has just plunged in
+    "    float white = 0.0;\n"
+    "    for (int i = 0; i < " TO_STRING(RIPPLES) "; i++) {\n"
+    "        float age = ripples[i].z, wide = 0.6 + 0.9 * sqrt(age);\n"
+    "        float d = length(position.xz - ripples[i].xy) + (pattern - 0.5) * 1.6;\n"
+    "        white = max(white, smoothstep(0.45, 1.0, ripples[i].w) * smoothstep(wide, 0.0, d) * smoothstep(2.6, 0.0, age));\n"
+    "    }\n"
+    "    return smoothstep(0.75, 1.05, pattern + 0.6 * white) * min(white * 2.0, 1.0);\n"
+    "}\n"
     "vec3 lakeBed(vec2 at, float depth, float sun) {\n" // sand and stones, lit through the moving surface
     "    vec4 fine = texture(noise, at / 4.0), mid = texture(noise, at / 32.0);\n"
     "    vec3 c = vec3(0.20, 0.158, 0.095) * (0.55 + 0.9 * fine.g) * mix(1.15, 0.6, smoothstep(0.45, 0.75, mid.g) * smoothstep(0.1, 0.8, depth));\n" // silt lies in patches
@@ -173,7 +184,20 @@ static const char *fragmentShader =
     "    float foam = smoothstep(lap * wind, 0.0, -land) * smoothstep(0.40, 0.62, ripple.g);\n"
     "    return mix(c, vec3(0.75) * light, foam * min(0.35 * wind, 0.6));\n"
     "}\n"
+    // From below: the whole sky squeezed into a bright circle overhead, and around it the deep, mirrored
+    "vec3 surfaceFromBelow(vec2 slope, float sun) {\n"
+    "    vec3 view = normalize(position), normal = normalize(vec3(slope.x, -1.0, slope.y));\n"
+    "    vec3 out_ = refract(view, normal, 1.333), deep = sea(reflect(view, normal));\n"
+    "    if (out_.y <= 0.0) return deep;\n"
+    "    vec3 above = skyColor(out_) + SUNLIGHT * sun * (6.0 * pow(max(dot(out_, SUN), 0.0), 150.0) + 0.5 * pow(max(dot(out_, SUN), 0.0), 12.0)) * (1.0 - daylight[9].x);\n"
+    "    return mix(above, deep, 0.02 + 0.98 * pow(1.0 - out_.y, 5.0));\n"
+    "}\n"
     "void main() {\n"
+    "    if (land < 0.0 && lowest < 0.0) {\n" // the bottom, seen by a diver
+    "        vec3 up = normalize(vec3(normalXZ.x, sqrt(max(1.0 - dot(normalXZ, normalXZ), 0.0)), normalXZ.y));\n"
+    "        color = finish(haze(lakeBed(position.xz + eye, -land, sunShare(position, up)) * mix(0.5, 1.0, up.y) * exp(land * vec3(0.10, 0.05, 0.04)), position));\n"
+    "        return;\n"
+    "    }\n"
     "    vec2 world = position.xz + eye;\n"
     "    vec4 fine = texture(noise, world / 4.0), mid = texture(noise, world / 32.0), wide = texture(noise, world / 256.0);\n"
     "    vec4 waveA = texture(noise, world / 32.0 - time * vec2(0.014, 0.010)), waveB = texture(noise, world / 8.0 - time * vec2(0.030, 0.017));\n"
@@ -190,8 +214,13 @@ static const char *fragmentShader =
     "        vec4 carried = mix(texture(noise, world / 8.0 - current * first * 0.7 + floor(beat) * 0.37),\n"
     "                           texture(noise, world / 8.0 - current * second * 0.7 + floor(beat + 0.5) * 0.37 + 0.5), abs(first * 2.0 - 1.0));\n"
     "        waves = waves * (1.0 - 0.5 * pace) + (carried.ba - 0.5) * 0.5 * pace;\n"
+    "        if (EYE_UNDER > 0.0) {\n"
+    "            color = finish(haze(surfaceFromBelow(waves * 1.6 + rainRings(world) + wadingRings(), sun), position));\n"
+    "            return;\n"
+    "        }\n"
     "        vec3 c = water(waves, rainRings(world) + wadingRings(), waveB, sun);\n"
     "        c = mix(c, vec3(0.6) * fullLight(vec3(0.0, 1.0, 0.0), sun), smoothstep(0.70, 0.82, carried.g) * pace * 0.22);\n" // flecks of foam show the current
+    "        c = mix(c, vec3(0.7) * fullLight(vec3(0.0, 1.0, 0.0), sun), churned(texture(noise, world / 1.5).g * 0.6 + waveC.g * 0.4) * 0.5);\n"
     "        color = finish(haze(c, position));\n"
     "        return;\n"
     "    }\n"
@@ -448,8 +477,10 @@ void TerrainLoad(Vector3 eye, void (*progress)(float done)) {
     landShader = WorldShaderLoad("land", vertexShader, fragmentShader);
     landShadowShader = WorldShaderLoad("land shadow", vertexShader, SHADOW_FRAGMENT);
     landOrigin = GetShaderLocation(landShader.shader, "origin");
+    landLowest = GetShaderLocation(landShader.shader, "lowest");
     landRipples = GetShaderLocation(landShader.shader, "ripples");
     landShadowOrigin = GetShaderLocation(landShadowShader.shader, "origin");
+    landShadowLowest = GetShaderLocation(landShadowShader.shader, "lowest");
     sharedIndices = LoadIndices();
 
     nearbyCount = 0;
@@ -488,14 +519,18 @@ int TerrainDraw(Matrix mvp, Vector3 eye, bool shadow) {
     if (!shadow) SendRipples(eye);
     Frustum view = FrustumFromMatrix(mvp);
     WorldShaderUse(shadow ? &landShadowShader : &landShader, mvp);
-    int originLoc = shadow ? landShadowOrigin : landOrigin;
+    int originLoc = shadow ? landShadowOrigin : landOrigin, lowestLoc = shadow ? landShadowLowest : landLowest;
+    // Under water the bottom is drawn, then the surface over it
+    const float surface = 0, bottom = -DEEPEST;
+    bool under = eye.y < 0;
+    rlSetUniform(lowestLoc, under ? &bottom : &surface, RL_SHADER_UNIFORM_FLOAT, 1);
 
     int drawn = 0;
     for (int i = 0; i < GRID * GRID; i++) {
         const Chunk *chunk = &chunks[i / GRID][i % GRID];
         if (!chunk->vao) continue;
         Vector3 origin = {(float)(chunk->x * CHUNK_SIZE) - eye.x, -eye.y, (float)(chunk->z * CHUNK_SIZE) - eye.z};
-        BoundingBox box = {{origin.x, origin.y + chunk->low, origin.z},
+        BoundingBox box = {{origin.x, origin.y + (under && chunk->low <= 0 ? bottom : chunk->low), origin.z},
                            {origin.x + CHUNK_SIZE, origin.y + chunk->high, origin.z + CHUNK_SIZE}};
         // Branches and rocks can reach past the land's own box
         BoundingBox propBox = {Vector3SubtractValue(box.min, PROP_CELL), Vector3AddValue(box.max, PROP_CELL)};
@@ -510,6 +545,12 @@ int TerrainDraw(Matrix mvp, Vector3 eye, bool shadow) {
         while (distance < chunk->detailFrom[level]) level--;
         rlDrawVertexArrayElements(details[level].first, details[level].count, 0);
         drawn++;
+        if (!under || shadow || chunk->low > 0) continue;
+        rlSetUniform(lowestLoc, &surface, RL_SHADER_UNIFORM_FLOAT, 1);
+        rlDisableBackfaceCulling();
+        rlDrawVertexArrayElements(details[level].first, details[level].count, 0);
+        rlEnableBackfaceCulling();
+        rlSetUniform(lowestLoc, &bottom, RL_SHADER_UNIFORM_FLOAT, 1);
     }
     return drawn;
 }

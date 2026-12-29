@@ -10,6 +10,7 @@
 #include "system/profile.h"
 #include "system/sound.h"
 #include "world/land.h"
+#include "world/spray.h"
 #include "world/terrain.h"
 #include "world/world.h"
 #include <math.h>
@@ -31,16 +32,28 @@ static PlayerInput ReadInput(void) {
     };
 }
 
-// Each step in water leaves a ring, and jumping in a bigger one
+// Every step or stroke in water splashes, jumping in splashes more the further the fall, and so does going under or coming up
 static void Wade(const Player *player) {
     static unsigned int steps;
     static bool grounded = true;
     bool stepped = player->steps != steps, landed = player->grounded && !grounded;
     steps = player->steps, grounded = player->grounded;
     Vector3 at = player->camera.position;
+    static bool under;
+    bool crossed = (at.y < 0) != under;
+    under = at.y < 0;
+    if (crossed && !player->flying) SpraySplash(at, player->velocity, under ? 0.3f : 0.45f);
+    if (under) return;
     if (player->flying || !(landed || (stepped && grounded)) || LandBed(at.x, at.z) >= 0) return;
     if (at.y > 1.75f) return; // standing on a rock or log above the water
-    TerrainRipple(at.x, at.z, landed ? 1 : 0.5f);
+    // Kicked up ahead of the player, where it can be seen; swimming, by each hand in turn
+    Vector2 going = Vector2Normalize(player->velocity), carried = Vector2Scale(player->velocity, landed ? 1 : 1.5f);
+    if (!landed) {
+        float side = (steps & 1 ? -0.5f : 0.5f) * player->afloat, ahead = 0.6f + 0.5f * player->afloat;
+        at.x += going.x * ahead - going.y * side, at.z += going.y * ahead + going.x * side;
+    }
+    float strength = landed ? Clamp(player->impact / 10, 0.3f, 1.5f) : 0.1f + 0.45f * player->swing * (1 - 0.4f * player->afloat);
+    SpraySplash(at, carried, strength);
 }
 
 #define MAP_FADE 0.2f // seconds for the map to appear or go
@@ -140,6 +153,7 @@ int main(int count, char **arguments) {
     WorldLoad(player.camera.position, ShowLoading);
     MinimapLoad(player.camera.position, seed);
     RainLoad();
+    SprayLoad();
     SoundLoad();
     bool muted = false;
 
@@ -191,12 +205,13 @@ int main(int count, char **arguments) {
         BeginMode3D(view);
         int drawn = WorldDraw(eye);
         ProfileStage(STAGE_RAIN);
+        SprayDraw(eye);
         RainDraw(eye, weather, seconds);
         EndMode3D();
         ProfileStage(STAGE_TEXT);
         ProfileState(Describe(seed, &player, view, start + played, weather, drawn));
         const char *help = player.flying ? "Flying: WASD move, Shift faster, Space/Ctrl up/down, F walk, T time, V weather, Tab map, P mark, M mute, Esc quit"
-                                         : "Walking: WASD move, Shift run, Space jump, F fly, T time, V weather, Tab map, P mark, B head bob, M mute, Esc quit";
+                                         : "Walking: WASD move, Shift run, Space jump, Ctrl dive, F fly, T time, V weather, Tab map, P mark, B head bob, M mute, Esc quit";
         if (showHelp && !mapOpen) TextCentered(help, GetScreenWidth() / 2.0f, 125, 22, RAYWHITE);
         mapShown = Clamp(mapShown + (mapOpen ? seconds : -seconds) / MAP_FADE, 0, 1);
         MinimapDraw(&player.camera, mapShown);
@@ -219,6 +234,7 @@ int main(int count, char **arguments) {
     ProfileStop();
     SoundUnload();
     RainUnload();
+    SprayUnload();
     MinimapUnload();
     WorldUnload();
     TextUnload();

@@ -263,6 +263,101 @@ static void TestViewInsideBody(void) {
     }
 }
 
+// Afloat in the middle of a river, facing across it
+static Player FloatIn(bool river) {
+    for (int i = 0; i < 4000000; i++) {
+        float x = (i % 2000) * 4.0f - 4000, z = (float)(i / 2000) * 4.0f - 4000, pace = Vector2Length(LandFlow(x, z));
+        if (LandBed(x, z) > -3 || (river ? pace < 0.95f : pace > 0.001f)) continue;
+        bool open = true; // deep all around
+        for (int k = 0; k < 8; k++) open &= LandBed(x + 7 * cosf(k * PI / 4), z + 7 * sinf(k * PI / 4)) < (river ? -1.5f : -3);
+        if (!open) continue;
+        Player p = {.camera = {.position = {x, EYE_HEIGHT - FLOAT_DEPTH, z}, .up = {0, 1, 0}, .fovy = 60}, .grounded = true};
+        Vector2 flow = LandFlow(x, z);
+        Face(&p, river ? (Vector2){-flow.y, flow.x} : (Vector2){1, 0});
+        return p;
+    }
+    assert(!"no such water");
+    return (Player){0};
+}
+
+static void TestWater(void) {
+    // A river carries a floating player along it, without a stroke; a lake leaves them where they are
+    Player p = FloatIn(true);
+    Vector3 from = p.camera.position;
+    Vector2 flow = LandFlow(from.x, from.z);
+    Hold(&p, (PlayerInput){0}, 3);
+    Vector2 drift = {p.camera.position.x - from.x, p.camera.position.z - from.z};
+    printf("a river carries you %.1f in 3 seconds\n", Vector2Length(drift));
+    assert(Vector2DotProduct(drift, flow) > 2.5f && Vector2Length(drift) < 3 * CURRENT_SPEED + 0.1f && p.steps == 0);
+    p = FloatIn(false);
+    from = p.camera.position;
+    Hold(&p, (PlayerInput){0}, 3);
+    assert(Vector3Distance(from, p.camera.position) < 0.05f);
+
+    // Strokes are slower than steps, and swimmers glide on after the last
+    Hold(&p, (PlayerInput){.move = {1, 0, 0}}, 2);
+    unsigned int strokes = p.steps;
+    assert(strokes >= 1 && strokes <= 3);
+    float speed = Vector2Length(p.velocity);
+    Hold(&p, (PlayerInput){0}, 0.4f);
+    assert(Vector2Length(p.velocity) > speed * 0.35f);
+
+    // Afloat, the eyes stay above water however long they swim; looking down on the way dives
+    p = FloatIn(false);
+    PlayerInput swim = {.move = {1, 0, 0}};
+    for (int i = 0; i < 120 * 2; i++) PlayerUpdate(&p, swim, 1 / 120.0f), assert(PlayerView(&p).position.y > NEAR_DISTANCE);
+    p = FloatIn(false);
+    p.camera.target.y -= 1; // 45 degrees
+    Hold(&p, swim, 1.5f);
+    assert(p.camera.position.y < -0.3f);
+    Hold(&p, (PlayerInput){0}, 8); // and doing nothing floats back up
+    assert(p.sunk == 0 && PlayerView(&p).position.y > NEAR_DISTANCE);
+
+    // Diving straight down stops short of the bottom, at any frame rate, and Space comes back up
+    for (int rate = 30; rate <= 240; rate *= 8) {
+        p = FloatIn(false);
+        for (int i = 0; i < rate * 12; i++) {
+            PlayerUpdate(&p, (PlayerInput){.move = {0, 0, -1}}, 1.0f / rate);
+            assert(p.camera.position.y >= LandBed(p.camera.position.x, p.camera.position.z) + OFF_BED - 0.01f);
+        }
+        assert(p.camera.position.y < -1.5f && p.effort > 0.3f);
+        for (int i = 0; i < rate * 12; i++) PlayerUpdate(&p, (PlayerInput){.move = {0, 0, 1}, .jump = true}, 1.0f / rate);
+        assert(p.sunk == 0 && p.grounded);
+    }
+
+    // Plunging in goes under, further from higher up, and comes back
+    float depths[2];
+    for (int high = 0; high < 2; high++) {
+        p = FloatIn(false);
+        p.camera.position.y += high ? 60 : 2, p.camera.target.y += high ? 60 : 2, p.grounded = false;
+        depths[high] = 9;
+        for (int i = 0; i < 120 * 12; i++) {
+            PlayerUpdate(&p, (PlayerInput){0}, 1 / 120.0f);
+            depths[high] = fminf(depths[high], PlayerView(&p).position.y);
+        }
+        assert(p.grounded && p.sunk == 0);
+    }
+    printf("plunging in takes the eyes to %.2f from 2 up, %.2f from 60\n", depths[0], depths[1]);
+    assert(depths[0] < -0.2f && depths[1] < depths[0]);
+
+    // Swimming ashore along the bottom, from many places: never into the ground, never a jolt, and standing in the end
+    int ashore = 0;
+    float worst = 0;
+    for (int i = 0; i < 40; i++) {
+        p = FloatIn(false);
+        Face(&p, (Vector2){cosf(i * PI / 20), sinf(i * PI / 20)});
+        for (int k = 0; k < 120 * 90; k++) {
+            float y = p.camera.position.y;
+            PlayerUpdate(&p, (PlayerInput){.move = {1, 0, p.camera.position.y > -1.5f && p.afloat > 0.5f ? -1 : 0}, .fast = true}, 1 / 120.0f);
+            assert(p.camera.position.y > LandBed(p.camera.position.x, p.camera.position.z) + 0.3f);
+            if (p.grounded && p.afloat > 0.01f) worst = fmaxf(worst, fabsf(p.camera.position.y - y) * 120);
+            if (LandBed(p.camera.position.x, p.camera.position.z) > 1) { ashore++; assert(p.sunk == 0); break; }
+        }
+    }
+    printf("%d of 40 divers came ashore, moving up or down at most %.1f a second\n", ashore, worst);
+    assert(ashore >= 5 && worst < 7); // the lake is too wide to cross most ways
+}
+
 int main(void) {
     TestViewInsideBody();
     for (int seed = 0; seed < 20; seed++) {
@@ -281,6 +376,7 @@ int main(void) {
     TestBobNeverJumps();
     TestBody();
     TestJumps();
+    TestWater();
     NoJolts();
 
     // A long run: feet stay on the ground, or float in deep water, up and down every hill
@@ -293,9 +389,9 @@ int main(void) {
         float bed = LandBed(now.x, now.z);
         // On the ground, or a step below what's being climbed onto; otherwise falling towards it
         float footing = Footing(now.x, now.z);
-        if (p.grounded) assert(Feet(&p) <= footing + 0.001f && footing - Feet(&p) < EYE_HEIGHT);
-        else assert(Feet(&p) >= footing - 0.001f);
-        assert(now.y > 0.7f); // eyes always above water
+        if (p.grounded) assert(Feet(&p) <= footing + 0.001f && footing - Feet(&p) < EYE_HEIGHT + p.sunk);
+        else assert(Feet(&p) + p.sunk >= footing - 0.001f);
+        assert(p.sunk > 0 || PlayerView(&p).position.y > NEAR_DISTANCE); // eyes above water, but for a plunge
         float speed = Vector2Distance((Vector2){before.x, before.z}, (Vector2){now.x, now.z}) * 60;
         Vector2 trunk = PropsPush(now.x, now.z, BODY_RADIUS - 0.01f);
         assert(trunk.x == 0 && trunk.y == 0); // never inside a tree
@@ -308,6 +404,7 @@ int main(void) {
     assert(floating > 500 && dry > 500 && bumped > 50); // all were really tested
 
     // Jumps while running up steep hills aren't cut short by the slope
+    p = PlayerSpawn(); // there are hills near the start
     int uphill = 0;
     for (int i = 0; i < 60000; i++) {
         Player before = p;
