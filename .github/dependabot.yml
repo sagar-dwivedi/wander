@@ -1,0 +1,9 @@
+# Suggests newer versions of the actions, as pull requests. Waits a week first, as bad versions are usually found by then.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7

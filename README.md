@@ -30,6 +30,8 @@ Wander runs on macOS, Windows and Linux. Get the latest version from the [Releas
 
 It needs a graphics card with OpenGL 3.3.
 
+To prove that a download was built here from this code, use the [GitHub CLI](https://cli.github.com): `gh attestation verify Wander-macos.zip --repo sagar-dwivedi/wander`.
+
 ### Build it on a Mac
 
 You need the Xcode Command Line Tools and [Homebrew](https://brew.sh).
@@ -60,7 +62,7 @@ mingw32-make build/wander-app.exe SYSTEM=Windows RAYLIB=raylib-6.2_win64_mingw-w
 
 ### Release a version
 
-Pushing a tag builds all three versions and publishes them as a pre-release. Tags can't be changed afterwards, so check that the build passes on `main` first.
+Pushing a tag tests the game and builds all three versions, then waits for the owner to approve it on the Actions page before publishing a pre-release. Neither tags nor releases can be changed afterwards.
 
 ```sh
 git tag v0.1.0

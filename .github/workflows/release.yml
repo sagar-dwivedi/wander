@@ -1,4 +1,8 @@
-# Builds the game for macOS, Windows and Linux. Pushing a tag such as v0.1.0 also publishes them as a release.
+# Tests the game, and builds it for macOS, Windows and Linux. Pushing a tag such as v0.1.0 also publishes the
+# builds as a release, once the owner approves it.
+#
+# To keep other people's code out: actions are pinned to exact commits and raylib to exact checksums, the jobs that
+# run code can only read the repository, and the one that can publish runs none of it.
 name: Release
 
 on:
@@ -10,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   RAYLIB_URL: https://github.com/raysan5/raylib/releases/download/6.2
 
@@ -18,8 +26,27 @@ defaults:
     shell: bash
 
 jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Get raylib
+        run: &linux-raylib |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libgl1-mesa-dri xvfb
+          curl -sSfLo raylib.tar.gz "$RAYLIB_URL/raylib-6.2_linux_amd64.tar.gz"
+          echo "586bbc32f3596d439382b1c5dbc6c1c573eb7e1d00fe92be7d4deb116883720d  raylib.tar.gz" | sha256sum -c
+          tar xzf raylib.tar.gz
+      - name: Run every test
+        run: xvfb-run -a make test RAYLIB="$PWD/raylib-6.2_linux_amd64"
+
   macos:
-    runs-on: macos-latest
+    name: macOS
+    runs-on: macos-26
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -37,21 +64,23 @@ jobs:
           codesign --verify --strict build/Wander.app
           lipo build/Wander.app/Contents/MacOS/wander -verify_arch arm64 x86_64
           ditto -c -k --keepParent build/Wander.app Wander-macos.zip
+      - name: Check that it starts
+        run: |
+          build/Wander.app/Contents/MacOS/wander & game=$!
+          sleep 15
+          kill $game # fails if it has already stopped
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: macos, path: Wander-macos.zip, if-no-files-found: error }
 
   linux:
+    name: Linux
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - name: Get raylib
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libgl1-mesa-dri xvfb
-          curl -sSfLo raylib.tar.gz "$RAYLIB_URL/raylib-6.2_linux_amd64.tar.gz"
-          echo "586bbc32f3596d439382b1c5dbc6c1c573eb7e1d00fe92be7d4deb116883720d  raylib.tar.gz" | sha256sum -c
-          tar xzf raylib.tar.gz
+        run: *linux-raylib
       - name: Build
         run: |
           make build/wander-app RAYLIB="$PWD/raylib-6.2_linux_amd64"
@@ -66,7 +95,9 @@ jobs:
         with: { name: linux, path: Wander-linux.tar.gz, if-no-files-found: error }
 
   windows:
-    runs-on: windows-latest
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -79,21 +110,38 @@ jobs:
         run: |
           mingw32-make build/wander-app.exe SYSTEM=Windows RAYLIB=raylib-6.2_win64_mingw-w64
           mkdir Wander && cp build/wander-app.exe Wander/wander.exe
-          objdump -p Wander/wander.exe | grep "DLL Name"
+          objdump -p Wander/wander.exe | grep "DLL Name" | tee dlls.txt
+          if grep -iE "gomp|gcc|pthread|raylib|stdc" dlls.txt; then exit 1; fi # players won't have these
           7z a Wander-windows.zip Wander
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: windows, path: Wander-windows.zip, if-no-files-found: error }
 
   release:
+    name: Publish
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [macos, linux, windows]
+    needs: [test, macos, linux, windows]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release # waits here for the owner's approval
     permissions:
-      contents: write
+      contents: write # to create the release
+      id-token: write # to sign the proof of where the builds came from
+      attestations: write # to store it
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Check the tag
+        run: |
+          [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tags must look like v0.1.0"; exit 1; }
+          place=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          [[ $place == identical || $place == behind ]] || { echo "::error::This commit isn't on main"; exit 1; }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { merge-multiple: true }
+      - name: Write the checksums
+        run: |
+          sha256sum Wander-linux.tar.gz Wander-macos.zip Wander-windows.zip > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: { subject-path: "Wander-*" }
       - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" Wander-* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes --title "Wander ${GITHUB_REF_NAME#v}"
+        run: gh release create "$GITHUB_REF_NAME" Wander-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes --title "Wander ${GITHUB_REF_NAME#v}"
