@@ -1,0 +1,77 @@
+# Tests every change, and checks that people can still build the game on Linux and Windows.
+#
+# To keep other people's code out: actions are pinned to exact commits, raylib to exact checksums, and the jobs can
+# only read the repository.
+name: Checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RAYLIB_URL: https://github.com/raysan5/raylib/releases/download/6.2
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Get raylib
+        run: &linux-raylib |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libgl1-mesa-dri xvfb
+          curl -sSfLo raylib.tar.gz "$RAYLIB_URL/raylib-6.2_linux_amd64.tar.gz"
+          echo "586bbc32f3596d439382b1c5dbc6c1c573eb7e1d00fe92be7d4deb116883720d  raylib.tar.gz" | sha256sum -c
+          tar xzf raylib.tar.gz
+      - name: Run every test
+        run: xvfb-run -a make test RAYLIB="$PWD/raylib-6.2_linux_amd64"
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Get raylib
+        run: *linux-raylib
+      - name: Build
+        run: |
+          make build/wander-app RAYLIB="$PWD/raylib-6.2_linux_amd64"
+      - name: Check that it starts
+        run: |
+          result=0
+          timeout 15 xvfb-run -a build/wander-app || result=$?
+          test $result = 124 # still running when stopped
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Get raylib
+        run: |
+          curl -sSfLo raylib.zip "$RAYLIB_URL/raylib-6.2_win64_mingw-w64.zip"
+          echo "48ba378d100fe7e13fc2c35d708764b855b815596f3b0a31746e37259283961f  raylib.zip" | sha256sum -c
+          7z x raylib.zip > unpacked.txt
+      - name: Build
+        run: |
+          mingw32-make build/wander-app.exe SYSTEM=Windows RAYLIB=raylib-6.2_win64_mingw-w64
+          objdump -p build/wander-app.exe | grep "DLL Name" | tee dlls.txt
+          if grep -iE "gomp|gcc|pthread|raylib|stdc" dlls.txt; then exit 1; fi # players won't have these
