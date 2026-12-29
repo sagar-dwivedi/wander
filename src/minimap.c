@@ -87,7 +87,7 @@ static bool Refresh(Vector3 eye) {
 static void SaveMarks(void) {
     if (!marksPath[0]) return;
     char text[MARKS * 40] = "", fresh[sizeof marksPath + 4];
-    for (int i = 0, used = 0; i < markCount; i++) {
+    for (int i = 0, used = 0; i < markCount && used < (int)sizeof text; i++) {
         used += snprintf(text + used, sizeof text - used, "%.9g %.9g\n", marks[i].x, marks[i].y);
     }
     // Written beside the old file, then swapped in, so a crash can't leave half a file
