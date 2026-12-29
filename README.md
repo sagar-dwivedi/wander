@@ -22,7 +22,19 @@ Written in C with [raylib](https://www.raylib.com). The land, sky, plants, anima
 
 ## Getting started
 
-Wander runs on macOS. You need the Xcode Command Line Tools and [Homebrew](https://brew.sh).
+Wander runs on macOS, Windows and Linux. Get the latest version from the [Releases page](https://github.com/sagar-dwivedi/wander/releases), unpack it and open it.
+
+- **macOS** 11 or later, Apple silicon or Intel. The app isn't notarized by Apple, so the first time, open it, then choose **Open Anyway** in System Settings → Privacy & Security.
+- **Windows** 10 or later, 64-bit. If SmartScreen appears, choose **More info**, then **Run anyway**.
+- **Linux** on 64-bit Intel or AMD, Ubuntu 24.04 or as recent. Run `./wander`.
+
+It needs a graphics card with OpenGL 3.3.
+
+To prove that a download was built here from this code, use the [GitHub CLI](https://cli.github.com): `gh attestation verify Wander-macos.zip --repo sagar-dwivedi/wander`.
+
+### Build it on a Mac
+
+You need the Xcode Command Line Tools and [Homebrew](https://brew.sh).
 
 ```sh
 xcode-select --install   # if you don't have the tools yet
@@ -37,6 +49,24 @@ To install it as an app in `~/Applications`:
 
 ```sh
 make install
+```
+
+### Build it on Linux or Windows
+
+Download raylib 6.2 from [its releases](https://github.com/raysan5/raylib/releases/tag/6.2) (`linux_amd64` or `win64_mingw-w64`) and unpack it here. Then:
+
+```sh
+make build/wander-app RAYLIB=raylib-6.2_linux_amd64   # Linux: needs gcc, libgl-dev and libx11-dev
+mingw32-make build/wander-app.exe SYSTEM=Windows RAYLIB=raylib-6.2_win64_mingw-w64   # Windows: in Git Bash, with MinGW-w64
+```
+
+### Release a version
+
+Pushing a tag tests the game and builds all three versions, then waits for the owner to approve it on the Actions page before publishing a pre-release. Neither tags nor releases can be changed afterwards.
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 ## Controls
@@ -74,6 +104,8 @@ Marks are saved separately for each world.
 | `make sounds` | Write each sound to `build/sounds.wav` |
 | `make profile` | Measure where frame time goes |
 | `make help` | List every command |
+
+To run the tests and build the app before every push, turn on the hook once: `git config core.hooksPath .githooks`
 
 Some tests and tools open a window for a moment, so run them from a desktop session.
 

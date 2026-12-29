@@ -264,7 +264,7 @@ static void TestTogether(void) {
         jobs[i].chunk = &chunks[i / GRID][i % GRID];
         jobs[i].x = jobs[i].chunk->x, jobs[i].z = jobs[i].chunk->z;
     }
-    dispatch_apply_f(BATCH, DISPATCH_APPLY_AUTO, NULL, ShapeJob);
+    DoTogether(BATCH, ShapeJob);
     for (int i = 0; i < BATCH; i++) {
         const Chunk *c = jobs[i].chunk;
         ShapeChunk(&chunk, c->x, c->z, alone);

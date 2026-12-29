@@ -1,8 +1,16 @@
 #include "text.h"
 #include <stdio.h>
 
-#define FONT_FILE "/System/Library/Fonts/SFNSRounded.ttf" // comes with macOS
 #define FONT_SIZE 32 // letters are stored at this size, as distances to their outline, so they stay sharp at any other
+
+// Fonts that come with each system. The first one found is used.
+static const char *fontFiles[] = {
+    "/System/Library/Fonts/SFNSRounded.ttf",              // macOS
+    "C:/Windows/Fonts/segoeui.ttf",                       // Windows
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",    // Debian and Ubuntu
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",  // Fedora
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",                // Arch
+};
 
 static Font textFont;
 static Shader textShader;
@@ -36,7 +44,9 @@ static const char *textFragmentShader =
 
 void TextLoad(void) {
     int size = 0;
-    unsigned char *file = FileExists(FONT_FILE) ? LoadFileData(FONT_FILE, &size) : NULL;
+    unsigned char *file = NULL;
+    for (size_t i = 0; !file && i < sizeof fontFiles / sizeof *fontFiles; i++)
+        if (FileExists(fontFiles[i])) file = LoadFileData(fontFiles[i], &size);
     Font font = {.baseSize = FONT_SIZE};
     if (file) font.glyphs = LoadFontData(file, size, FONT_SIZE, NULL, 95, FONT_SDF, &font.glyphCount);
     UnloadFileData(file);

@@ -1,17 +1,37 @@
+# Darwin (macOS) or Linux. On Windows, in Git Bash: mingw32-make SYSTEM=Windows
+SYSTEM := $(shell uname -s)
+
+# Elsewhere than on a Mac: make RAYLIB=folder, with a raylib download from its releases page
+ifeq ($(SYSTEM),Darwin)
 RAYLIB := $(shell brew --prefix raylib)
+endif
 ifneq ($(MAKECMDGOALS),clean)
-$(if $(wildcard $(RAYLIB)/include/raylib.h),,$(error raylib is missing. Install it with: brew install raylib))
+$(if $(wildcard $(RAYLIB)/include/raylib.h),,$(error raylib is missing. On a Mac: brew install raylib. Elsewhere, see the README))
 endif
 
-CFLAGS := -std=c11 -Wall -Wextra -Wshadow -Wstrict-prototypes -I$(RAYLIB)/include
+ARCHS := # which Macs an app is for; empty for ones like this
+CFLAGS := $(ARCHS) -std=gnu11 -Wall -Wextra -Wshadow -Wstrict-prototypes -I$(RAYLIB)/include
 CHECKED := -g -O1 -fsanitize=address,undefined # lightly optimised, and catches memory bugs with a clear report
 LDLIBS := -L$(RAYLIB)/lib -lraylib
+# Everything the finished game needs is built in, except what comes with the system
+ifeq ($(SYSTEM),Darwin)
+APP_LIBS := $(RAYLIB)/lib/libraylib.a -framework Cocoa -framework IOKit -framework CoreVideo -framework QuartzCore -framework OpenGL
+else ifeq ($(SYSTEM),Windows)
+CC := gcc
+EXE := .exe
+CFLAGS += -fopenmp
+APP_LIBS := $(RAYLIB)/lib/libraylib.a -static -fopenmp -mwindows -lopengl32 -lgdi32 -lwinmm
+else
+CFLAGS += -fopenmp
+LDLIBS := $(RAYLIB)/lib/libraylib.a -fopenmp -lGL -lX11 -lm -lpthread -ldl
+APP_LIBS := $(RAYLIB)/lib/libraylib.a -l:libgomp.a -lGL -lX11 -lm -lpthread -ldl
+endif
 SRC := $(wildcard src/*.c)
 TESTS := $(patsubst tests/%_test.c,%,$(wildcard tests/*_test.c))
 
 # Use every core, except that "make clean all" must finish cleaning first
 ifeq ($(filter clean,$(MAKECMDGOALS)),)
-MAKEFLAGS += -j$(shell sysctl -n hw.ncpu)
+MAKEFLAGS += -j$(shell getconf _NPROCESSORS_ONLN || echo 4)
 endif
 
 .DEFAULT_GOAL := all
@@ -72,11 +92,10 @@ build/%: tools/%.c Makefile
 # --- The app ----------------------------------------------------------------
 
 APP := $(HOME)/Applications/Wander.app
-FRAMEWORKS := -framework Cocoa -framework IOKit -framework CoreVideo -framework QuartzCore -framework OpenGL
 
-# Has raylib built in, so upgrading or removing Homebrew's copy won't break it
-build/wander-app: $(SRC:src/%.c=build/app/%.o)
-	$(CC) $^ -o $@ $(RAYLIB)/lib/libraylib.a $(FRAMEWORKS)
+# Has raylib built in, so upgrading or removing Homebrew's copy won't break it. The releases are made from this.
+build/wander-app$(EXE): $(SRC:src/%.c=build/app/%.o)
+	$(CC) $(ARCHS) $^ -o $@ $(APP_LIBS)
 	strip $@
 
 install: build/wander-app ## put Wander.app in your Applications folder
