@@ -1,7 +1,7 @@
-#include "player.h"
-#include "land.h"
-#include "props.h"
+#include "actors/player.h"
 #include "raymath.h"
+#include "world/land.h"
+#include "world/props.h"
 #include <math.h>
 
 #define EYE_HEIGHT 1.8f

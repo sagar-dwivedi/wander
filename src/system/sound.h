@@ -1,9 +1,9 @@
 #ifndef SOUND_H
 #define SOUND_H
 
-#include "deer.h"
-#include "player.h"
-#include "weather.h"
+#include "actors/deer.h"
+#include "actors/player.h"
+#include "sky/weather.h"
 
 // Wind, rain, water, birds, deer, footsteps and breath, all generated while playing: there are no sound files.
 

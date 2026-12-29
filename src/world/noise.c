@@ -1,4 +1,4 @@
-#include "noise.h"
+#include "world/noise.h"
 #include "raymath.h"
 #include <math.h>
 

@@ -2,9 +2,9 @@
 #define SHADING_H
 
 #include "raylib.h"
-#include "land.h"
-#include "terrain.h"
-#include "weather.h"
+#include "sky/weather.h"
+#include "world/land.h"
+#include "world/terrain.h"
 
 // Light, shadow, sky and haze, shared by everything in the world.
 // Shaders work in positions relative to the camera, and in linear light until finish().

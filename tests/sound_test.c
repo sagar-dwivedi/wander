@@ -1,12 +1,12 @@
 // Run with: make test
 #undef NDEBUG
 #include "raylib.h"
-#include "../src/land.c"
-#include "../src/noise.c"
-#include "../src/props.c"
-#include "../src/shading.c"
-#include "../src/sound.c"
-#include "../src/weather.c"
+#include "../src/world/land.c"
+#include "../src/world/noise.c"
+#include "../src/world/props.c"
+#include "../src/sky/shading.c"
+#include "../src/system/sound.c"
+#include "../src/sky/weather.c"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

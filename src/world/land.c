@@ -1,6 +1,6 @@
-#include "land.h"
-#include "noise.h"
+#include "world/land.h"
 #include "raymath.h"
+#include "world/noise.h"
 #include <math.h>
 
 void LandSeed(unsigned int seed) { NoiseSeed(seed); }

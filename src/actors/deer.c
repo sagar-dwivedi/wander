@@ -1,10 +1,10 @@
-#include "deer.h"
-#include "land.h"
-#include "noise.h"
-#include "props.h"
+#include "actors/deer.h"
 #include "raymath.h"
 #include "rlgl.h"
-#include "shading.h"
+#include "sky/shading.h"
+#include "world/land.h"
+#include "world/noise.h"
+#include "world/props.h"
 #include <math.h>
 #include <stddef.h>
 

@@ -1,10 +1,10 @@
 // Run with: make test
 #undef NDEBUG
-#include "../src/deer.c"
-#include "../src/land.c"
-#include "../src/noise.c"
-#include "../src/props.c"
-#include "../src/shading.c"
+#include "../src/actors/deer.c"
+#include "../src/world/land.c"
+#include "../src/world/noise.c"
+#include "../src/world/props.c"
+#include "../src/sky/shading.c"
 #include <assert.h>
 #include <stdio.h>
 #include <sys/mman.h>

@@ -1,4 +1,4 @@
-#include "text.h"
+#include "interface/text.h"
 #include <stdio.h>
 
 #define FONT_SIZE 32 // letters are stored at this size, as distances to their outline, so they stay sharp at any other

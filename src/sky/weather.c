@@ -1,5 +1,5 @@
-#include "weather.h"
-#include "noise.h"
+#include "sky/weather.h"
+#include "world/noise.h"
 #include <math.h>
 
 #define SPELL_HOURS 3.0 // game hours, so three minutes of play

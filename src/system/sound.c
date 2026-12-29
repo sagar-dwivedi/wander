@@ -1,8 +1,8 @@
-#include "sound.h"
-#include "land.h"
-#include "noise.h"
-#include "props.h"
+#include "system/sound.h"
 #include "raymath.h"
+#include "world/land.h"
+#include "world/noise.h"
+#include "world/props.h"
 #include <math.h>
 #include <stdatomic.h>
 

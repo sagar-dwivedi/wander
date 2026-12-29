@@ -1,14 +1,14 @@
 // Run with: make test
 #undef NDEBUG
-#include "../src/deer.c"
-#include "../src/terrain.c" // the .c file, so chunk loading can be checked from inside
-#include "../src/grass.c"
-#include "../src/land.c"
-#include "../src/noise.c"
-#include "../src/profile.c"
-#include "../src/props.c"
-#include "../src/shading.c"
-#include "../src/world.c"
+#include "../src/actors/deer.c"
+#include "../src/world/terrain.c" // the .c file, so chunk loading can be checked from inside
+#include "../src/world/grass.c"
+#include "../src/world/land.c"
+#include "../src/world/noise.c"
+#include "../src/system/profile.c"
+#include "../src/world/props.c"
+#include "../src/sky/shading.c"
+#include "../src/world/world.c"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>

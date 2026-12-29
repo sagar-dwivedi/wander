@@ -2,8 +2,8 @@
 #define PROPS_H
 
 #include "raylib.h"
-#include "shading.h"
-#include "terrain.h"
+#include "sky/shading.h"
+#include "world/terrain.h"
 
 // Trees, fallen logs, rocks and bushes. The land is split into square cells, each holding at most one.
 #define PROP_CELL 8 // units per side

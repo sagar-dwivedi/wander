@@ -1,9 +1,9 @@
 // Run with: make test
 #undef NDEBUG
 #include "raylib.h"
-#include "../src/noise.c"
-#include "../src/shading.c"
-#include "../src/weather.c"
+#include "../src/world/noise.c"
+#include "../src/sky/shading.c"
+#include "../src/sky/weather.c"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
