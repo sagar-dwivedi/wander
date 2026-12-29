@@ -105,6 +105,8 @@ Marks are saved separately for each world.
 | `make profile` | Measure where frame time goes |
 | `make help` | List every command |
 
+To run the tests and build the app before every push, turn on the hook once: `git config core.hooksPath .githooks`
+
 Some tests and tools open a window for a moment, so run them from a desktop session.
 
 ### Where things are

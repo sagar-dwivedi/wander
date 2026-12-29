@@ -1,0 +1,5 @@
+#!/bin/sh
+# Before every push: run the tests and build the Mac app. Turn on with: git config core.hooksPath .githooks
+make test build/wander-app > build-check.log 2>&1 && rm build-check.log && exit
+echo "Not pushed: the tests or the build failed. See build-check.log" >&2
+exit 1
