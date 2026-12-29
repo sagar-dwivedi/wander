@@ -9,8 +9,7 @@ ifneq ($(MAKECMDGOALS),clean)
 $(if $(wildcard $(RAYLIB)/include/raylib.h),,$(error raylib is missing. On a Mac: brew install raylib. Elsewhere, see the README))
 endif
 
-ARCHS := # which Macs an app is for; empty for ones like this
-CFLAGS := $(ARCHS) -std=gnu11 -Wall -Wextra -Wshadow -Wstrict-prototypes -Isrc -I$(RAYLIB)/include
+CFLAGS := -std=gnu11 -Wall -Wextra -Wshadow -Wstrict-prototypes -Isrc -I$(RAYLIB)/include
 CHECKED := -g -O1 -fsanitize=address,undefined # lightly optimised, and catches memory bugs with a clear report
 LDLIBS := -L$(RAYLIB)/lib -lraylib
 # Everything the finished game needs is built in, except what comes with the system
@@ -93,9 +92,9 @@ build/%: tools/%.c Makefile
 
 APP := $(HOME)/Applications/Wander.app
 
-# Has raylib built in, so upgrading or removing Homebrew's copy won't break it. The releases are made from this.
+# Has raylib built in, so upgrading or removing Homebrew's copy won't break it.
 build/wander-app$(EXE): $(SRC:src/%.c=build/app/%.o)
-	$(CC) $(ARCHS) $^ -o $@ $(APP_LIBS)
+	$(CC) $^ -o $@ $(APP_LIBS)
 	strip $@
 
 install: build/wander-app ## put Wander.app in your Applications folder
