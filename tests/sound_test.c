@@ -66,6 +66,15 @@ int main(void) {
     Loudness(4);
     assert(Loudness(1) < 0.0002f);
 
+    // Under water, sounds from above are muffled; back up, nothing of it is left
+    SoundUnder(true);
+    Loudness(1);
+    float muffled = Loudness(4);
+    assert(muffled > 0.0005f && muffled < 0.05f);
+    SoundUnder(false);
+    Loudness(3);
+    assert(Loudness(1) < 0.0002f);
+
     SoundSetAmbience((Ambience){.wind = 1});
     Loudness(2);
     assert(Loudness(2) > 0.01f);

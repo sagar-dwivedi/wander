@@ -31,6 +31,7 @@ typedef struct {
     Vector3 night;      // x: how clearly the stars show, 0 to 1; y: how hard it rains; z: how much of the moon is lit
     Vector3 weather;    // x: cloud cover, y: fog, z: wet ground
     Vector3 moon;       // towards the moon, also when it has set
+    Vector3 sea;        // x: how far under water the eye is, 0 above it
 } Daylight;
 
 #define MOON_DAYS 8 // from one full moon to the next: short, so that players see it change
@@ -89,7 +90,7 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "uniform float time;\n" \
     "uniform sampler2D noise;\n"     /* r, g: two patterns; b, a: slope of r */ \
     "uniform sampler2D shadowMap;\n" \
-    "uniform vec3 daylight[11];\n"    /* a Daylight */ \
+    "uniform vec3 daylight[12];\n"    /* a Daylight */ \
     "#define SUN daylight[0]\n" \
     "#define SUNLIGHT daylight[1]\n" \
     "uniform vec3 cloudAt;\n" \
@@ -141,9 +142,19 @@ void SkyDraw(Matrix mvp);                               // fills whatever is sti
     "vec3 lightOn(vec3 normal, float sun) {\n" \
     "    return fullLight(normal, sun) * (1.0 - 0.35 * daylight[9].z);\n" /* wet things are darker */ \
     "}\n" \
+    "#define EYE_UNDER daylight[11].x\n" \
+    "vec3 sea(vec3 dir) {\n" /* what lies that way through endless water: light from above, scattered back */ \
+    "    vec3 sunk = vec3(SUN.x * 0.75, sqrt(1.0 - 0.5625 * (1.0 - SUN.y * SUN.y)), SUN.z * 0.75);\n" /* its rays bend at the surface */ \
+    "    vec3 light = skyLight(vec3(0.0, 1.0, 0.0)) + SUNLIGHT * SUN.y * (0.6 + 1.2 * pow(max(dot(dir, sunk), 0.0), 6.0));\n" \
+    "    return vec3(0.032, 0.108, 0.118) * light * exp((0.9 * dir.y - 0.2) - EYE_UNDER * vec3(0.16, 0.05, 0.06));\n" \
+    "}\n" \
     /* Distance fades to the colour of the sky behind, so the edge of the world can't be seen. */ \
     /* 0.5% of the land shows through at VIEW_DISTANCE. */ \
     "vec3 haze(vec3 c, vec3 position) {\n" \
+    "    if (EYE_UNDER > 0.0) {\n" /* water takes red first */ \
+    "        vec3 clear = exp(-length(position) * vec3(0.24, 0.105, 0.105));\n" \
+    "        return c * clear + sea(normalize(position)) * (1.0 - clear);\n" \
+    "    }\n" \
     "    float reach = float" TO_STRING(VIEW_DISTANCE) ";\n" \
     "    reach *= pow(" TO_STRING(FOG_DISTANCE) ".0 / reach, daylight[9].y) / (1.0 + 0.4 * daylight[9].x);\n" \
     "    float d = length(position) * 2.3 / reach;\n" \

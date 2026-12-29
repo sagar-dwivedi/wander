@@ -13,6 +13,7 @@
 enum { WIND, WATER, BIRDS, LEAVES, INSECTS, RAIN, LEVELS };
 
 static _Atomic float wanted[LEVELS], stepLoudness, stepSide, waterSideWanted, breathEffort;
+static atomic_bool underWater;
 static atomic_int stepGround;
 static atomic_uint stepCount;
 static _Atomic float snortLoudness, snortSide, hoofLoudness, hoofSide;
@@ -37,6 +38,8 @@ void SoundStep(Ground ground, float loudness, float side) {
 }
 
 void SoundBreath(float effort) { atomic_store(&breathEffort, effort); }
+
+void SoundUnder(bool under) { atomic_store(&underWater, under); }
 
 void SoundSnort(float loudness, float side) {
     atomic_store(&snortLoudness, loudness);
@@ -268,6 +271,7 @@ static float Footstep(void) {
         if (steps.ground == GROUND_WATER && !f->splashed) {
             f->splashed = true;
             for (int b = 0; b < 14; b++) NewBubble(350, 2600, 0.07f * f->level);
+            for (int b = 0; b < 12 * (f->level - 0.9f); b++) NewBubble(110, 420, 0.12f * f->level); // a plunge drags air under
         }
     }
     for (int i = 0; i < GRAINS; i++) {
@@ -385,6 +389,7 @@ static struct {
     float waterSide;
     float windA[2], windB[2], rumble;
     Filter whistle[2], rustle[2], lapping, rush;
+    float under, muffled[2][2], deep; // 1 with the head under water
     float nextBubble, nextSong, chirpTime[2];
     Delay echo[4];
 } mix;
@@ -396,7 +401,7 @@ void SoundRender(float *stereo, unsigned int frames) {
     float sideTo = atomic_load(&waterSideWanted);
     unsigned int heard = atomic_load(&stepCount);
     if (heard != steps.heard) steps.heard = heard, NewStep();
-    float effortTo = atomic_load(&breathEffort);
+    float effortTo = atomic_load(&breathEffort), underTo = atomic_load(&underWater);
     unsigned int snorts = atomic_load(&snortCount);
     if (snorts != snort.heard) {
         snort.heard = snorts, snort.time = 0, snort.thudPhase = 0;
@@ -457,6 +462,12 @@ void SoundRender(float *stereo, unsigned int frames) {
                 NewBubble(1800, 6500, 0.05f * rain);
             }
         }
+        mix.under += (underTo - mix.under) * dt * 14;
+        if (mix.under < 1e-4f && underTo == 0) mix.under = 0;
+        else if ((mix.nextDrop -= dt * mix.under) < 0) { // air on its way up, now and then
+            mix.nextDrop = Random01() < 0.8f ? Between(0.03f, 0.12f) : Between(0.5f, 2.5f);
+            NewBubble(180, 700, 0.10f);
+        }
         Bubbles(&out[0], &out[1]);
 
         // Crickets: short trains of pulses, one on each side
@@ -491,7 +502,7 @@ void SoundRender(float *stereo, unsigned int frames) {
         out[0] += step * (1 - 0.25f * steps.side), out[1] += step * (1 + 0.25f * steps.side);
         send += step * stepSounds[steps.ground].echo;
 
-        float air = Breath(effortTo);
+        float air = Breath(effortTo) * (1 - mix.under);
         out[0] += air, out[1] += air;
 
         float blow = Snort();
@@ -506,6 +517,13 @@ void SoundRender(float *stereo, unsigned int frames) {
         out[0] += (a + c) * 0.18f;
         out[1] += (b + d) * 0.18f;
 
+        if (mix.under > 0) { // water lets only the low part of what happens above through, and hums
+            float hum = LowPass(&mix.deep, Hiss(), 90) * 0.35f;
+            for (int ear = 0; ear < 2; ear++) {
+                float dull = LowPass(&mix.muffled[ear][1], LowPass(&mix.muffled[ear][0], out[ear], 420), 420);
+                out[ear] += (dull + hum - out[ear]) * mix.under;
+            }
+        }
         stereo[2 * i] = tanhf(out[0]); // loud moments are rounded off, not clipped
         stereo[2 * i + 1] = tanhf(out[1]);
     }
@@ -674,6 +692,7 @@ void SoundUpdate(const Player *player, float seconds, float sunHeight, Weather w
     heard.insects *= 1 - falling;
     SoundSetAmbience(heard);
     SoundBreath(player->effort);
+    SoundUnder(at.y < 0);
 
     bool stepped = player->steps != stepsHeard;
     stepsHeard = player->steps;

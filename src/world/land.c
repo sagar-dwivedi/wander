@@ -60,6 +60,17 @@ Vector2 LandCurrent(float west, float east, float north, float south, float pace
     return Vector2Scale(Vector2Normalize((Vector2){south - north, west - east}), pace);
 }
 
+static River RiverAt(float x, float z) {
+    River river;
+    LandShape(x, z, &river);
+    return river;
+}
+
+Vector2 LandFlow(float x, float z) {
+    if (LandBed(x, z) >= 0) return (Vector2){0};
+    return LandCurrent(RiverAt(x - 1, z).across, RiverAt(x + 1, z).across, RiverAt(x, z - 1).across, RiverAt(x, z + 1).across, RiverAt(x, z).pace);
+}
+
 // Height on the triangle that is drawn at (x, z), so feet and ground agree exactly.
 // Points lower than the floor are raised to it first, as the vertex shader does for water.
 static float TriangleHeight(float x, float z, float floor) {

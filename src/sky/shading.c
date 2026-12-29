@@ -115,6 +115,7 @@ static const char *skyFragmentShader =
     SHADE_GLSL
     "void main() {\n"
     "    vec3 dir = normalize(ray);\n"
+    "    if (EYE_UNDER > 0.0) { color = finish(sea(dir)); return; }\n"
     "    vec3 c = skyColor(dir);\n"
     "    float sun = dot(dir, daylight[7]);\n"
     "    float cover = daylight[9].x, fog = daylight[9].y, open = (1.0 - cover * cover) * (1.0 - fog);\n" // how much shows of what's behind
@@ -261,6 +262,7 @@ static Matrix SunMatrix(Vector3 light, Vector3 eye) {
 
 void ShadingFrame(Vector3 eye) {
     frameTime = (float)GetTime();
+    current.sea.x = fmaxf(-eye.y, 0);
     // Added up frame by frame, so a change of wind doesn't make the clouds jump
     double carried = sky.wind * fminf(GetFrameTime(), 0.1f);
     cloudDrift[0] = fmod(cloudDrift[0] + 0.0028 * carried, 1.0);

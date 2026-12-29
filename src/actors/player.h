@@ -17,11 +17,13 @@ typedef struct {
     unsigned int steps;   // footsteps taken; the right foot lands on even ones
     float impact;         // how fast the player was falling when they last landed
     float dip, dipSpeed;  // how far bent knees have lowered the head since, and how fast
+    float sunk, sinkSpeed; // how far a diving player is below where they would float, and how fast they go down
+    float afloat, rock;   // how much the water bears the player's weight, 0 to 1; seconds, for the waves that lift them
     float effort;         // how out of breath, 0 to 1
 } Player;
 
 typedef struct {
-    Vector3 move; // forward, right, up: each -1 to 1. Up only matters when flying.
+    Vector3 move; // forward, right, up: each -1 to 1. Up only matters when flying or swimming.
     Vector2 look; // degrees to turn right and down
     bool fast, jump;
 } PlayerInput;

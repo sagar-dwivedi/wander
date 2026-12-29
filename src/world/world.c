@@ -44,13 +44,14 @@ int WorldDraw(Vector3 eye) {
     DrawView(ShadowBegin(), eye, PASS_SHADOW);
     ShadowEnd();
     ProfileStage(STAGE_MIRROR);
-    if (TerrainWaterInView(mvp, eye)) {
+    bool under = eye.y < 0;
+    if (!under && TerrainWaterInView(mvp, eye)) {
         DrawView(MirrorBegin(mvp, eye.y), eye, PASS_MIRROR);
         MirrorEnd();
     }
     int drawn = DrawView(mvp, eye, PASS_PICTURE);
     ProfileStage(STAGE_GRASS);
-    TerrainDrawGrass(mvp, eye);
+    if (!under) TerrainDrawGrass(mvp, eye);
     ProfileStage(STAGE_SKY);
     SkyDraw(mvp); // last, so it only fills what nothing else covered
     rlDisableVertexArray();
