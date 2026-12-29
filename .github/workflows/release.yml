@@ -1,0 +1,99 @@
+# Builds the game for macOS, Windows and Linux. Pushing a tag such as v0.1.0 also publishes them as a release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RAYLIB_URL: https://github.com/raysan5/raylib/releases/download/6.2
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Get raylib
+        run: |
+          curl -sSfLo raylib.tar.gz "$RAYLIB_URL/raylib-6.2_macos.tar.gz"
+          echo "100437734a44d56ed9d2a1c4b249dbfc6d6cc3477a45e306f9f56fe5f1e2b4ef  raylib.tar.gz" | shasum -a 256 -c
+          tar xzf raylib.tar.gz
+      - name: Set the version
+        if: github.ref_type == 'tag'
+        run: plutil -replace CFBundleShortVersionString -string "${GITHUB_REF_NAME#v}" Info.plist
+      - name: Build for Apple silicon and Intel
+        run: |
+          make install APP="$PWD/build/Wander.app" RAYLIB="$PWD/raylib-6.2_macos" ARCHS="-arch arm64 -arch x86_64 -mmacosx-version-min=11.0"
+          codesign --verify --strict build/Wander.app
+          lipo build/Wander.app/Contents/MacOS/wander -verify_arch arm64 x86_64
+          ditto -c -k --keepParent build/Wander.app Wander-macos.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: macos, path: Wander-macos.zip, if-no-files-found: error }
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Get raylib
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgl-dev libx11-dev libxrandr2 libxinerama1 libxcursor1 libxi6 libgl1-mesa-dri xvfb
+          curl -sSfLo raylib.tar.gz "$RAYLIB_URL/raylib-6.2_linux_amd64.tar.gz"
+          echo "586bbc32f3596d439382b1c5dbc6c1c573eb7e1d00fe92be7d4deb116883720d  raylib.tar.gz" | sha256sum -c
+          tar xzf raylib.tar.gz
+      - name: Build
+        run: |
+          make build/wander-app RAYLIB="$PWD/raylib-6.2_linux_amd64"
+          mkdir Wander && cp build/wander-app Wander/wander
+          tar czf Wander-linux.tar.gz Wander
+      - name: Check that it starts
+        run: |
+          result=0
+          timeout 15 xvfb-run -a Wander/wander || result=$?
+          test $result = 124 # still running when stopped
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: linux, path: Wander-linux.tar.gz, if-no-files-found: error }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Get raylib
+        run: |
+          curl -sSfLo raylib.zip "$RAYLIB_URL/raylib-6.2_win64_mingw-w64.zip"
+          echo "48ba378d100fe7e13fc2c35d708764b855b815596f3b0a31746e37259283961f  raylib.zip" | sha256sum -c
+          unzip -q raylib.zip
+      - name: Build
+        run: |
+          mingw32-make build/wander-app.exe SYSTEM=Windows RAYLIB=raylib-6.2_win64_mingw-w64
+          mkdir Wander && cp build/wander-app.exe Wander/wander.exe
+          objdump -p Wander/wander.exe | grep "DLL Name"
+          7z a Wander-windows.zip Wander
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: windows, path: Wander-windows.zip, if-no-files-found: error }
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { merge-multiple: true }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Wander-* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes --title "Wander ${GITHUB_REF_NAME#v}"

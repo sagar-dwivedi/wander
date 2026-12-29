@@ -1,12 +1,16 @@
 #include "profile.h"
 #include "raylib.h"
 #include "rlgl.h"
-#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/resource.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#endif
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 
 #define HISTORY 256   // frames kept
 // Timing the GPU holds up the CPU, so only one frame in this many does, and its CPU times aren't used.
@@ -41,7 +45,9 @@ static int logged, slowFrames, reports; // logged: the frame that the next line 
 static double lineStart, noticeUntil;
 typedef struct { Image image; char path[300]; } Picture;
 static int pictureCount;
+#ifdef __APPLE__
 static dispatch_group_t saving; // pictures being written, on other cores
+#endif
 static bool interrupted; // taking a picture held up this frame
 
 // rlgl has no timers, so these come straight from OpenGL
@@ -119,15 +125,28 @@ static float Total(const float values[STAGES]) {
     return total;
 }
 
+// In MB; 0 on Windows, which has no getrusage
+static long PeakMemory(void) {
+#ifdef _WIN32
+    return 0;
+#else
+    struct rusage used;
+    getrusage(RUSAGE_SELF, &used);
+#ifdef __APPLE__
+    return used.ru_maxrss >> 20; // bytes
+#else
+    return used.ru_maxrss >> 10; // kilobytes
+#endif
+#endif
+}
+
 static void LogSecond(double now) {
     int ready = newest - BEHIND; // the GPU has answered for frames before this
     if (now - lineStart < 1 || ready <= logged) return;
     if (ready - logged > HISTORY / 2) logged = ready - HISTORY / 2;
     Frame usual = Usual(logged, ready);
-    struct rusage used;
-    getrusage(RUSAGE_SELF, &used);
     fprintf(logFile, "%7.1fs  fps %3.0f  longest %5.1f  cpu %5.2f  wait %5.2f  peak memory %ld MB  |", now - profileStart,
-            (ready - logged) / (now - lineStart), usual.length, Total(usual.cpu), usual.cpu[STAGE_WAIT], used.ru_maxrss >> 20);
+            (ready - logged) / (now - lineStart), usual.length, Total(usual.cpu), usual.cpu[STAGE_WAIT], PeakMemory());
     for (int i = 0; i < STAGE_WAIT; i++)
         if (usual.cpu[i] >= 0.05f) fprintf(logFile, "  %s %.2f", stageNames[i], usual.cpu[i]);
     fprintf(logFile, "  |  %s\n", state);
@@ -176,7 +195,7 @@ void ProfileStart(const char *into) {
         TraceLog(LOG_WARNING, "PROFILE: can't write to %s", folder);
         return;
     }
-    setvbuf(logFile, NULL, _IOLBF, 0); // so nothing is lost in a crash
+    setvbuf(logFile, NULL, _IOLBF, BUFSIZ); // so nothing is lost in a crash
     fprintf(logFile, "%d x %d, screen %d Hz. Times are the CPU's, in milliseconds, for the usual frame in each second. Wait: for the GPU or the screen.\n",
             GetRenderWidth(), GetRenderHeight(), GetMonitorRefreshRate(GetCurrentMonitor()));
 }
@@ -232,8 +251,12 @@ bool ProfileReport(bool wanted) {
         Picture *picture = MemAlloc(sizeof *picture);
         picture->image = LoadImageFromScreen();
         snprintf(picture->path, sizeof picture->path, "%s/report-%d-%d.png", folder, reports, ++pictureCount);
+#ifdef __APPLE__
         if (!saving) saving = dispatch_group_create();
         dispatch_group_async_f(saving, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), picture, SavePicture);
+#else
+        SavePicture(picture); // holds up this frame, which isn't counted
+#endif
         interrupted = true;
     }
     if (pictureCount == PICTURES) {
@@ -245,7 +268,9 @@ bool ProfileReport(bool wanted) {
 }
 
 void ProfileStop(void) {
+#ifdef __APPLE__
     if (saving) dispatch_group_wait(saving, DISPATCH_TIME_FOREVER);
+#endif
     if (logFile) {
         fprintf(logFile, "%7.1fs  END: %d frames, %d of them slow, %d reports\n", GetTime() - profileStart, newest, slowFrames, reports);
         fclose(logFile);

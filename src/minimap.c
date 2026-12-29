@@ -1,10 +1,10 @@
 #include "minimap.h"
 #include "land.h"
+#include "platform.h"
 #include "props.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include "text.h"
-#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,10 +67,21 @@ static bool Refresh(Vector3 eye) {
     int x = (int)floorf(eye.x / MAP_CELL), z = (int)floorf(eye.z / MAP_CELL);
     if (map.filled && x == map.middleX && z == map.middleZ) return false;
     map.middleX = x, map.middleZ = z;
-    dispatch_apply_f(MAP_SIDE, DISPATCH_APPLY_AUTO, NULL, RefreshRow);
+    DoTogether(MAP_SIDE, RefreshRow);
     map.filled = true;
     return true;
 }
+
+#ifdef _WIN32
+#define HOME "APPDATA"
+#define SAVE_FOLDER "%s/Wander"
+#elif defined __APPLE__
+#define HOME "HOME"
+#define SAVE_FOLDER "%s/Library/Application Support/Wander"
+#else
+#define HOME "HOME"
+#define SAVE_FOLDER "%s/.local/share/wander"
+#endif
 
 // One mark a line: x then z
 static void SaveMarks(void) {
@@ -81,7 +92,11 @@ static void SaveMarks(void) {
     }
     // Written beside the old file, then swapped in, so a crash can't leave half a file
     snprintf(fresh, sizeof fresh, "%s.new", marksPath);
-    if (!SaveFileText(fresh, text) || rename(fresh, marksPath) != 0) TraceLog(LOG_WARNING, "Could not save marks to %s", marksPath);
+    bool saved = SaveFileText(fresh, text);
+#ifdef _WIN32
+    if (saved) remove(marksPath); // Windows won't rename over a file
+#endif
+    if (!saved || rename(fresh, marksPath) != 0) TraceLog(LOG_WARNING, "Could not save marks to %s", marksPath);
 }
 
 static void LoadMarks(void) {
@@ -104,9 +119,9 @@ static void LoadMarks(void) {
 }
 
 void MinimapLoad(Vector3 eye, unsigned int seed) {
-    const char *home = getenv("HOME");
+    const char *home = getenv(HOME);
     if (home) {
-        const char *folder = TextFormat("%s/Library/Application Support/Wander", home);
+        const char *folder = TextFormat(SAVE_FOLDER, home);
         MakeDirectory(folder);
         snprintf(marksPath, sizeof marksPath, "%s/marks-%u.txt", folder, seed);
         LoadMarks();

@@ -2,11 +2,11 @@
 #include "grass.h"
 #include "land.h"
 #include "noise.h"
+#include "platform.h"
 #include "props.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include "shading.h"
-#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -434,7 +434,7 @@ static int BuildNearby(Vector3 eye, double seconds, int together) {
             count++;
         }
         if (count == 0 || (count < together && i < nearbyCount - 1)) continue;
-        dispatch_apply_f(count, DISPATCH_APPLY_AUTO, NULL, ShapeJob); // waits for them all
+        DoTogether(count, ShapeJob); // waits for them all
         for (int k = 0; k < count; k++) UploadChunk(jobs[k].chunk, shaped[k]);
         count = 0;
         if (GetTime() - start > seconds) return i + 1;
